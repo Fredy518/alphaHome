@@ -370,6 +370,12 @@ class DataCollectionProductionUpdater:
                 }
 
     async def execute_tasks_parallel(self, task_names: List[str]) -> List[Dict[str, Any]]:
+        from alphahome.fetchers.tasks.fund.adaptive_fund_pages import fund_page_collection_scope
+
+        with fund_page_collection_scope():
+            return await self._execute_tasks_in_source_scope(task_names)
+
+    async def _execute_tasks_in_source_scope(self, task_names: List[str]) -> List[Dict[str, Any]]:
         """并行执行多个任务，支持按数据源动态并发控制"""
         logger.info(f"[EXEC] 开始并行执行 {len(task_names)} 个任务 (最大并发: {self.max_workers})")
 

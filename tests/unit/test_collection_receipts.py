@@ -8,6 +8,18 @@ import pytest
 from scripts.production.data_updaters.tushare import data_collection_smart_update_production as production
 
 
+def test_fund_receipt_preserves_only_known_gap_counts_and_safe_location():
+    from alphahome.common.collection_receipt import task_receipt
+    result = task_receipt({"task_name": "akshare_fund_fee_em", "status": "success", "result": {
+        "fund_page_outcomes": {"available": 4, "source_section_absent": 2, "page_error": 0,
+                               "token": "never persist", "parser_error": "not an integer"},
+        "confirmed_source_gaps_skipped": 3, "source_gap_file": "artifacts/fund_page_updates/source_gaps.jsonl",
+    }})
+    assert result["fund_page_outcomes"] == {"available": 4, "source_section_absent": 2, "page_error": 0}
+    assert result["confirmed_source_gaps_skipped"] == 3
+    assert result["source_gap_file"].endswith("source_gaps.jsonl")
+
+
 def test_embedded_entrypoint_records_receipts_by_default():
     updater = production.DataCollectionProductionUpdater(max_workers=1)
     try:

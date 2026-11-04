@@ -35,6 +35,19 @@ def task_receipt(result: Mapping[str, Any]) -> dict[str, Any]:
         record["reason"] = safe_reason(payload.get("reason"))
     if result.get("error") or payload.get("error"):
         record["error_present"] = True
+    if record["task_name"] in {"akshare_fund_fee_em", "akshare_fund_overview_em"}:
+        counts = payload.get("fund_page_outcomes")
+        if isinstance(counts, Mapping):
+            record["fund_page_outcomes"] = {
+                key: counts[key] for key in ("available", "source_empty_page", "source_explicit_no_data",
+                    "source_section_absent", "page_error", "parser_error")
+                if isinstance(counts.get(key), int) and not isinstance(counts[key], bool) and counts[key] >= 0
+            }
+        skipped = payload.get("confirmed_source_gaps_skipped")
+        if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped >= 0:
+            record["confirmed_source_gaps_skipped"] = skipped
+        if isinstance(payload.get("source_gap_file"), str):
+            record["source_gap_file"] = safe_reason(payload["source_gap_file"])
     return record
 
 

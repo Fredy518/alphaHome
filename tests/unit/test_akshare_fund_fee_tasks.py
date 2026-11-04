@@ -19,6 +19,12 @@ from alphahome.fetchers.tasks.fund.akshare_fund_individual_detail_info_xq import
 )
 
 
+@pytest.fixture(autouse=True)
+def isolate_fund_page_evidence(tmp_path, monkeypatch):
+    from alphahome.fetchers.tasks.fund import fund_page_updates
+    monkeypatch.setattr(fund_page_updates, "DEFAULT_EVIDENCE_ROOT", tmp_path)
+
+
 class _MockDB:
     async def get_column_names(self, target):
         return []
@@ -120,6 +126,16 @@ def test_fund_fee_redeem_schedule_parses_holding_days():
     assert processed.iloc[1]["fee_rate_pct"] == 0.5
 
 
+@pytest.mark.parametrize("terms", ["浮动费率：R≤(r+1%) 则 0%，否则按公式收取", "基准 0.30%，另按业绩计提"])
+def test_fee_formula_preserves_terms_without_publishing_a_fixed_rate(terms):
+    task = AkShareFundFeeEmTask(db_connection=_MockDB(), update_type=UpdateTypes.FULL)
+    raw = pd.DataFrame([["管理费率", terms, "托管费率", "0.05%（每年）"]])
+    data = _run_pipeline(task, raw, fund_code="000197", indicator="运作费用")
+    assert data.iloc[0]["fee_text"] == terms and pd.isna(data.iloc[0]["fee_rate_pct"])
+    assert not data.iloc[0]["fee_unit"] and pd.isna(data.iloc[0]["operation_period"])
+    assert data.iloc[1]["fee_rate_pct"] == 0.05
+
+
 def test_fund_fee_operation_normalizes_wide_rows():
     task = AkShareFundFeeEmTask(db_connection=_MockDB(), update_type=UpdateTypes.FULL)
     raw = pd.DataFrame(
@@ -163,10 +179,10 @@ def test_fund_code_tasks_stream_smart_by_default():
 
     assert task.stream_batches is True
     assert UpdateTypes.SMART in task.stream_update_types
-    assert task.continue_on_stream_batch_failure is True
+    assert task.continue_on_stream_batch_failure is False
 
 
-def test_fund_code_tasks_use_fast_defaults():
+def test_fund_page_tasks_use_single_stream_defaults_without_changing_other_sources():
     fee = AkShareFundFeeEmTask(db_connection=_MockDB(), update_type=UpdateTypes.SMART)
     overview = AkShareFundOverviewEmTask(
         db_connection=_MockDB(), update_type=UpdateTypes.SMART
@@ -175,14 +191,14 @@ def test_fund_code_tasks_use_fast_defaults():
         db_connection=_MockDB(), update_type=UpdateTypes.SMART
     )
 
-    assert fee.request_interval == 0.10
-    assert fee.concurrent_limit == 6
+    assert fee.request_interval == 1.25
+    assert fee.concurrent_limit == 1
     assert fee.max_retries == 1
     assert fee.retry_delay == 1
     assert fee.stream_save_batch_size == 3000
 
-    assert overview.request_interval == 0.10
-    assert overview.concurrent_limit == 6
+    assert overview.request_interval == 1.25
+    assert overview.concurrent_limit == 1
     assert overview.max_retries == 1
     assert overview.stream_save_batch_size == 2000
 
@@ -312,118 +328,45 @@ def test_fund_fee_process_data_uses_snapshot_date_override():
 
 
 @pytest.mark.asyncio
-async def test_fund_fee_optional_purchase_indicator_keyerror_is_no_data(monkeypatch):
-    from alphahome.fetchers.tasks.fund import akshare_fund_fee_em as module
-
-    class _FakeAk:
-        @staticmethod
-        def fund_fee_em(symbol, indicator):
-            raise KeyError(indicator)
-
-    monkeypatch.setattr(module, "ak", _FakeAk())
-    monkeypatch.setattr(
-        AkShareFundFeeEmTask,
-        "_read_fund_fee_table_by_title",
-        staticmethod(lambda *args: None),
-    )
-    task = AkShareFundFeeEmTask(
-        db_connection=_MockDB(),
-        update_type=UpdateTypes.SMART,
-        task_config={"request_interval": 0},
-    )
-
-    data = await task.fetch_batch(
-        {"fund_code": "004340", "symbol": "004340", "indicator": "申购费率（前端）"}
-    )
-
-    assert data is None
+@pytest.mark.parametrize("indicator", ["申购费率（前端）", "赎回费率", "运作费用"])
+async def test_fund_fee_optional_absence_requires_valid_page(monkeypatch, indicator):
+    from alphahome.fetchers.tasks.fund import eastmoney_fund_pages as pages
+    html = '<h4 class="t">交易状态</h4><table><tr><td>开放</td></tr></table>'
+    monkeypatch.setattr(pages, "download_fund_page", lambda *args: (html, {}))
+    task = AkShareFundFeeEmTask(db_connection=_MockDB(), update_type=UpdateTypes.SMART,
+                              task_config={"request_interval": 0})
+    assert await task.fetch_batch({"fund_code": "004340", "symbol": "004340", "indicator": indicator}) is None
 
 
 @pytest.mark.asyncio
-async def test_fund_fee_optional_redemption_indicator_keyerror_is_no_data(monkeypatch):
-    from alphahome.fetchers.tasks.fund import akshare_fund_fee_em as module
-
-    class _FakeAk:
-        @staticmethod
-        def fund_fee_em(symbol, indicator):
-            raise KeyError(indicator)
-
-    monkeypatch.setattr(module, "ak", _FakeAk())
-    task = AkShareFundFeeEmTask(
-        db_connection=_MockDB(),
-        update_type=UpdateTypes.SMART,
-        task_config={"request_interval": 0},
-    )
-
-    data = await task.fetch_batch(
-        {"fund_code": "561700", "symbol": "561700", "indicator": "赎回费率"}
-    )
-
-    assert data is None
-
-
-@pytest.mark.asyncio
-async def test_fund_fee_optional_operation_indicator_keyerror_is_no_data(monkeypatch):
-    from alphahome.fetchers.tasks.fund import akshare_fund_fee_em as module
-
-    class _FakeAk:
-        @staticmethod
-        def fund_fee_em(symbol, indicator):
-            raise KeyError(indicator)
-
-    monkeypatch.setattr(module, "ak", _FakeAk())
-    task = AkShareFundFeeEmTask(
-        db_connection=_MockDB(),
-        update_type=UpdateTypes.SMART,
-        task_config={"request_interval": 0},
-    )
-
-    data = await task.fetch_batch(
-        {"fund_code": "000353", "symbol": "000353", "indicator": "运作费用"}
-    )
-
-    assert data is None
-
-
-@pytest.mark.asyncio
-async def test_fund_fee_optional_purchase_indicator_falls_back_to_purchase_title(
-    monkeypatch,
-):
-    from alphahome.fetchers.tasks.fund import akshare_fund_fee_em as module
-
-    class _FakeAk:
-        @staticmethod
-        def fund_fee_em(symbol, indicator):
-            raise KeyError(indicator)
-
-    fallback_raw = pd.DataFrame(
-        {
-            "适用金额": ["小于100万元"],
-            "原费率|天天基金优惠费率": ["1.20% | 0.12%"],
-        }
-    )
-    monkeypatch.setattr(module, "ak", _FakeAk())
-    monkeypatch.setattr(
-        AkShareFundFeeEmTask,
-        "_read_fund_fee_table_by_title",
-        staticmethod(lambda symbol, title: fallback_raw),
-    )
-    task = AkShareFundFeeEmTask(
-        db_connection=_MockDB(),
-        update_type=UpdateTypes.SMART,
-        task_config={"request_interval": 0},
-    )
-
-    data = await task.fetch_batch(
-        {"fund_code": "000190", "symbol": "000190", "indicator": "申购费率（前端）"}
-    )
-
+async def test_fund_fee_purchase_title_fallback_and_shared_download(monkeypatch):
+    from alphahome.fetchers.tasks.fund import eastmoney_fund_pages as pages
+    calls = []
+    html = ('<h4 class="t">交易状态</h4><h4 class="t">申购费率</h4>'
+            '<table><tr><th>适用金额</th><th>原费率|天天基金优惠费率</th></tr>'
+            '<tr><td>小于100万元</td><td>1.20% | 0.12%</td></tr></table>')
+    def download(*args):
+        calls.append(args)
+        return html, {}
+    monkeypatch.setattr(pages, "download_fund_page", download)
+    task = AkShareFundFeeEmTask(db_connection=_MockDB(), update_type=UpdateTypes.SMART,
+                              task_config={"request_interval": 0})
+    data = await task.fetch_batch({"fund_code": "000190", "symbol": "000190", "indicator": "申购费率（前端）"})
     assert len(data) == 1
-    row = data.iloc[0]
-    assert row["fund_code"] == "000190"
-    assert row["indicator"] == "申购费率（前端）"
-    assert row["original_rate_pct"] == 1.2
-    assert row["discount_rate_pct"] == 0.12
+    assert data.iloc[0]["original_rate_pct"] == 1.2
+    assert data.iloc[0]["discount_rate_pct"] == 0.12
+    for indicator in ["赎回费率", "运作费用"]:
+        assert await task.fetch_batch({"fund_code": "000190", "symbol": "000190", "indicator": indicator}) is None
+    assert len(calls) == 1
+
+
+def test_fund_fee_schedule_keeps_both_conditions_and_uses_named_fee_column():
+    task = AkShareFundFeeEmTask(db_connection=_MockDB(), update_type=UpdateTypes.FULL)
+    raw = pd.DataFrame({"适用金额": ["小于100万元"], "适用期限": ["小于7天"], "费率": ["1.20%"]})
+    row = _run_pipeline(task, raw, fund_code="000001", indicator="申购费率（前端）").iloc[0]
+    assert row["fee_rate_pct"] == 1.2
+    assert row["condition_max_holding_days"] == 7
+    assert row["condition_max_amount_wan"] == 100
 
 
 @pytest.mark.asyncio
@@ -658,3 +601,19 @@ def test_fund_detail_xq_parses_buy_sell_rules_and_fee_unit_hint():
     assert processed.iloc[2]["condition_min_holding_days"] == 0.0
     assert processed.iloc[2]["condition_max_holding_days"] == 7.0
     assert processed.iloc[3]["fee_unit_hint"] == "pct_per_year"
+
+
+def test_fund_fee_backend_schedule_preserves_year_conditions_and_indicator():
+    task = AkShareFundFeeEmTask(db_connection=_MockDB(), update_type=UpdateTypes.FULL)
+    indicator = "申购费率（后端）"
+    raw = pd.DataFrame({"适用期限": ["小于1年", "大于等于3年"], "申购费率": ["2.00%", "0.00%"]})
+
+    processed = _run_pipeline(task, raw, fund_code="006050", indicator=indicator)
+
+    assert indicator in task.known_optional_indicators
+    assert processed["indicator"].tolist() == [indicator, indicator]
+    assert processed["condition_text"].tolist() == ["小于1年", "大于等于3年"]
+    assert processed["fee_rate_pct"].tolist() == [2.0, 0.0]
+    # A calendar year is not a quoted number of holding days.
+    assert processed["condition_min_holding_days"].isna().all()
+    assert processed["condition_max_holding_days"].isna().all()

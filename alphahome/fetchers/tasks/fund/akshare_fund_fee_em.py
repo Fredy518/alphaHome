@@ -14,15 +14,14 @@ AkShare 公募基金费率任务（fund_fee_em）
 
 from __future__ import annotations
 
-import asyncio
-from io import StringIO
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
-import requests
-from bs4 import BeautifulSoup
 
-from ...sources.akshare.akshare_api import AkShareAPIError, ak
+import json
+
+from .eastmoney_fund_pages import FundPageError, fee_indicator_for_code
+from .fund_page_updates import FundPageTaskMixin
 from ...sources.akshare.akshare_task import AkShareTask
 from ....common.task_system.task_decorator import task_register
 from .akshare_fund_fee_utils import (
@@ -32,14 +31,14 @@ from .akshare_fund_fee_utils import (
     parse_flat_fee_yuan,
     parse_holding_days_condition,
     parse_operation_period,
-    parse_percent,
+    fixed_operation_rate,
     row_to_json,
     split_original_discount_fee,
 )
 
 
 @task_register()
-class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
+class AkShareFundFeeEmTask(FundPageTaskMixin, AkShareFundCodeBatchMixin, AkShareTask):
     """获取单基金当前费率表（AkShare fund_fee_em）。"""
 
     domain = "fund"
@@ -54,7 +53,7 @@ class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
 
     api_name = "fund_fee_em"
     default_indicators = ("申购费率（前端）", "赎回费率", "运作费用")
-    known_optional_indicators = {"申购费率（前端）", "赎回费率", "运作费用"}
+    known_optional_indicators = {"申购费率（前端）", "申购费率（后端）", "赎回费率", "运作费用"}
     default_stream_save_batch_size = 3000
 
     schema_def = {
@@ -193,9 +192,10 @@ class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
         batches = [
             {"fund_code": code, "symbol": code, "indicator": indicator}
             for code in codes
-            for indicator in indicators
+            for indicator in dict.fromkeys(fee_indicator_for_code(code, value) for value in indicators)
         ]
-        return await self._exclude_existing_snapshot_batches(batches, **kwargs)
+        batches = await self._exclude_existing_snapshot_batches(batches, **kwargs)
+        return self._exclude_confirmed_source_gaps(batches, "jjfl", **kwargs)
 
     async def _exclude_existing_snapshot_batches(
         self,
@@ -212,6 +212,7 @@ class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
     async def fetch_batch(
         self, params: Dict[str, Any], stop_event=None
     ) -> Optional[pd.DataFrame]:
+        params = {**params, "indicator": fee_indicator_for_code(params["fund_code"], params.get("indicator"))}
         if params.get("indicator") in self.known_optional_indicators:
             data = await self._call_optional_indicator_once(
                 params, stop_event=stop_event
@@ -225,94 +226,36 @@ class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
             )
         if data is None or data.empty:
             return None
-        transformed = self.data_transformer.process_data(data)
-        return self.process_data(transformed, **params)
-
-    async def _call_optional_indicator_once(
-        self,
-        params: Dict[str, Any],
-        stop_event=None,
-    ) -> Optional[pd.DataFrame]:
-        """Fetch optional indicator once; known missing pages are normal no-data cases."""
-        if ak is None:
-            raise AkShareAPIError("akshare 库未安装，请使用 'pip install akshare' 安装")
-        if stop_event and stop_event.is_set():
-            raise asyncio.CancelledError("操作被用户取消")
-
-        await self.api._wait_for_rate_limit()
         try:
-            result = await asyncio.to_thread(
-                ak.fund_fee_em,
-                symbol=params["symbol"],
-                indicator=params["indicator"],
-            )
-        except KeyError as exc:
-            missing_key = str(exc.args[0]) if exc.args else str(exc).strip("'\"")
-            if missing_key == params["indicator"]:
-                fallback = await self._call_purchase_fee_title_fallback(
-                    params, stop_event=stop_event
-                )
-                if fallback is not None and not fallback.empty:
-                    return fallback
-                self.logger.info(
-                    "%s: fund_code=%s 缺少可选费率指标 %s，按无数据跳过。",
-                    self.name,
-                    params.get("fund_code") or params.get("symbol"),
-                    params["indicator"],
-                )
-                return None
-            raise
-
-        if result is None:
-            self.logger.warning("akshare.%s 返回 None，参数: %s", self.api_name, params)
+            transformed = self.data_transformer.process_data(data)
+            result = self.process_data(transformed, **params)
+            if result is None or result.empty:
+                raise FundPageError("Nonempty fee table produced no valid rows")
+        except (ValueError, IndexError, KeyError) as exc:
+            self._record_outcome(params, "jjfl", "parser_error",
+                                 source=self._page_client().receipts.get(("jjfl", params["fund_code"])),
+                                 reason=str(exc))
             return None
-        if isinstance(result, pd.DataFrame):
-            self.logger.info(
-                "akshare.%s 成功返回 %s 行数据", self.api_name, len(result)
-            )
+        client = getattr(self, "_fund_pages", None)
+        source = client.receipts.get(("jjfl", params["fund_code"])) if client else None
+        if source and result is not None and not result.empty:
+            result["raw_json"] = result["raw_json"].map(
+                lambda value: json.dumps({**json.loads(value), "_source": source}, ensure_ascii=False))
         return result
 
-    async def _call_purchase_fee_title_fallback(
-        self,
-        params: Dict[str, Any],
-        stop_event=None,
+    async def _call_optional_indicator_once(
+        self, params: Dict[str, Any], stop_event=None,
     ) -> Optional[pd.DataFrame]:
-        if params.get("indicator") != "申购费率（前端）":
+        tables = await self._page_client().get("jjfl", params["symbol"], stop_event)
+        result = tables.get(params["indicator"])
+        self._record_page_outcome(params, "jjfl", result is not None and not result.empty)
+        if result is None:
+            self.logger.info(
+                "%s: fund_code=%s 指标 %s 无可用数据，分类和原因见 source_gaps.jsonl。",
+                self.name, params["symbol"], params["indicator"],
+            )
             return None
-        if stop_event and stop_event.is_set():
-            raise asyncio.CancelledError("操作被用户取消")
-
-        await self.api._wait_for_rate_limit()
-        data = await asyncio.to_thread(
-            self._read_fund_fee_table_by_title, params["symbol"], "申购费率"
-        )
-        if data is None or data.empty:
-            return None
-        self.logger.info(
-            "%s: fund_code=%s 使用页面标题“申购费率”回退解析成功，返回 %s 行数据。",
-            self.name,
-            params.get("fund_code") or params.get("symbol"),
-            len(data),
-        )
-        return data
-
-    @staticmethod
-    def _read_fund_fee_table_by_title(
-        symbol: str, title: str
-    ) -> Optional[pd.DataFrame]:
-        url = f"https://fundf10.eastmoney.com/jjfl_{symbol}.html"
-        response = requests.get(url, timeout=15)
-        response.raise_for_status()
-        soup = BeautifulSoup(response.text, features="html.parser")
-        for title_elem in soup.find_all(name="h4", class_="t"):
-            title_text = title_elem.get_text(strip=True)
-            if title_text != title:
-                continue
-            next_table = title_elem.find_next("table")
-            if next_table is None:
-                return None
-            return pd.read_html(StringIO(str(next_table)))[0]
-        return None
+        return result.copy(deep=True)
 
     def process_data(self, data: pd.DataFrame, **kwargs: Any) -> pd.DataFrame:
         data = super().process_data(data, **kwargs)
@@ -358,27 +301,23 @@ class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
 
         for idx, row in data.reset_index(drop=True).iterrows():
             columns = list(data.columns)
-            condition_col = columns[0]
-            fee_col = columns[1] if len(columns) > 1 else columns[0]
-            condition_text = row.get(condition_col)
-            fee_text = row.get(fee_col)
+            amount_cols = [c for c in columns if "金额" in str(c)]
+            period_cols = [c for c in columns if "期限" in str(c)]
+            fee_cols = [c for c in columns if "费率" in str(c) or str(c) == "费用"]
+            if not fee_cols or not (amount_cols or period_cols):
+                raise FundPageError(f"Unknown fee schedule columns: {columns}")
+            condition_cols = amount_cols + period_cols
+            condition_text = "；".join(str(row[c]) for c in condition_cols if pd.notna(row[c]))
+            fee_text = " | ".join(str(row[c]) for c in fee_cols if pd.notna(row[c]))
             original_rate, discount_rate, flat_fee, fee_unit = (
                 split_original_discount_fee(fee_text)
             )
-
-            min_amount = max_amount = None
-            min_days = max_days = None
-            rule_type = "fee_schedule"
-            if (
-                "金额" in str(condition_col)
-                or "申购" in indicator
-                or "认购" in indicator
-            ):
-                rule_type = "amount_fee"
-                min_amount, max_amount = parse_amount_condition_wan(condition_text)
-            elif "期限" in str(condition_col) or "赎回" in indicator:
-                rule_type = "holding_period_fee"
-                min_days, max_days = parse_holding_days_condition(condition_text)
+            min_amount = max_amount = min_days = max_days = None
+            if amount_cols:
+                min_amount, max_amount = parse_amount_condition_wan(row[amount_cols[0]])
+            if period_cols:
+                min_days, max_days = parse_holding_days_condition(row[period_cols[0]])
+            rule_type = "amount_fee" if amount_cols else "holding_period_fee"
 
             rows.append(
                 {
@@ -429,7 +368,7 @@ class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
                     or str(item_name).strip() == ""
                 ):
                     continue
-                rate = parse_percent(fee_text)
+                rate = fixed_operation_rate(fee_text)
                 rows.append(
                     {
                         "fund_code": fund_code,
@@ -445,7 +384,7 @@ class AkShareFundFeeEmTask(AkShareFundCodeBatchMixin, AkShareTask):
                         "flat_fee_amount_yuan": parse_flat_fee_yuan(fee_text),
                         "fee_rate_pct": rate,
                         "fee_unit": "pct_per_period" if rate is not None else "",
-                        "operation_period": parse_operation_period(fee_text),
+                        "operation_period": parse_operation_period(fee_text) if rate is not None else None,
                         "snapshot_date": snapshot_date,
                         "raw_json": row_to_json(row),
                     }

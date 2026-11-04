@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from .fund_page_updates import FundPageTaskMixin
 from ...sources.akshare.akshare_task import AkShareTask
 from ....common.task_system.task_decorator import task_register
 from .akshare_fund_fee_utils import (
@@ -20,7 +21,7 @@ from .akshare_fund_fee_utils import (
 
 
 @task_register()
-class AkShareFundOverviewEmTask(AkShareFundCodeBatchMixin, AkShareTask):
+class AkShareFundOverviewEmTask(FundPageTaskMixin, AkShareFundCodeBatchMixin, AkShareTask):
     """获取天天基金单基金概况和运作费率字段。"""
 
     domain = "fund"
@@ -99,11 +100,12 @@ class AkShareFundOverviewEmTask(AkShareFundCodeBatchMixin, AkShareTask):
     async def get_batch_list(self, **kwargs: Any) -> List[Dict[str, Any]]:
         codes = await self._resolve_fund_codes(**kwargs)
         batches = [{"fund_code": code, "symbol": code} for code in codes]
-        return await self._exclude_existing_month_batches(
+        batches = await self._exclude_existing_month_batches(
             batches,
             key_fields=("fund_code",),
             **kwargs,
         )
+        return self._exclude_confirmed_source_gaps(batches, "jbgk", **kwargs)
 
     async def fetch_batch(
         self, params: Dict[str, Any], stop_event=None
@@ -116,15 +118,16 @@ class AkShareFundOverviewEmTask(AkShareFundCodeBatchMixin, AkShareTask):
                 params.get("fund_code") or params.get("symbol"),
             )
             return None
-        data = await self.api.call(
-            func_name=self.api_name,
-            stop_event=stop_event,
-            symbol=symbol,
-        )
+        data = (await self._page_client().get("jbgk", symbol, stop_event)).copy(deep=True)
+        self._record_page_outcome(params, "jbgk", not data.empty)
         if data is None or data.empty:
             return None
-        transformed = self.data_transformer.process_data(data)
-        return self.process_data(transformed, **params)
+        try:
+            transformed = self.data_transformer.process_data(data)
+            return self.process_data(transformed, **params)
+        except (ValueError, IndexError, KeyError) as exc:
+            self._record_outcome(params, "jbgk", "parser_error", reason=str(exc))
+            return None
 
     def process_data(self, data: pd.DataFrame, **kwargs: Any) -> pd.DataFrame:
         data = super().process_data(data, **kwargs)

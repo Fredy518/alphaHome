@@ -249,6 +249,14 @@ def split_original_discount_fee(
     return rate, None, flat, unit or ""
 
 
+def fixed_operation_rate(value: Any) -> Optional[float]:
+    """Only a standalone quoted rate is a scalar; percentages in formulas are not."""
+    if value is None or pd.isna(value):
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*%\s*(?:[（(][^%（）()]*[）)])?", str(value).strip())
+    return float(match[1]) if match else None
+
+
 def parse_operation_period(value: Any) -> Optional[str]:
     if value is None or pd.isna(value):
         return None
