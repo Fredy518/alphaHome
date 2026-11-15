@@ -16,7 +16,7 @@ from .base import FactorTaskContract
 from .date_policy import FactorDatePolicy, coerce_date
 from .governance import DDL_PATH, FactorGovernanceStore, MIGRATION_HINT, stable_config_hash
 from .source_boundary import WATERMARK_CONTRACT, SNAPSHOT_XMIN_KEY
-from .repository import _SOURCE_TIME_KEYS
+from .repository import _SOURCE_TIME_KEYS, _SOURCE_UPDATE_KEYS
 
 
 _RELATION_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
@@ -411,8 +411,9 @@ class FactorAuditService:
             key = _SOURCE_TIME_KEYS.get(source)
             if not key or not _RELATION_RE.fullmatch(source):
                 return {"status": "unverified", "reason": "unsupported_source_contract"}
+            update_key = _SOURCE_UPDATE_KEYS.get(source, "updated_at")
             value = await self.db.fetch_val(
-                f"SELECT MIN({key}) FROM {source} WHERE updated_at > $1 OR age(xmin) <= age($2::text::xid)",
+                f"SELECT MIN({key}) FROM {source} WHERE {update_key} > $1 OR age(xmin) <= age($2::text::xid)",
                 datetime.fromisoformat(watermarks[source]) if isinstance(watermarks.get(source), str) else watermarks.get(source),
                 str(xmin % (2**32)),
             )

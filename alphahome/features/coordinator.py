@@ -19,7 +19,7 @@ from .storage.atomic import identifier, table_refresh_transaction
 from .storage.incremental_view import IncrementalTableView
 from .storage.python_feature import PythonFeatureTable
 from .storage.recovery import plan_recovery
-from .storage.definition_drift import definition_drift, recipe_signature, seal_comment_sql
+from .storage.definition_drift import definition_drift, recipe_signature, requires_definition_check, seal_comment_sql
 
 
 GOOD = {"success", "no_op", "expected_no_data"}
@@ -125,7 +125,7 @@ def build_feature_plan(connection_string, names, strategy="default", *, operatio
             exists = bool(columns)
             if exists and columns[0]["relkind"] != ("r" if table else "m"):
                 blockers.append(f"migration_required: {recipe.full_name} has an incompatible storage kind")
-            if exists and not table and recipe_signature(recipe):
+            if exists and not table and requires_definition_check(recipe):
                 definition = db.fetch_one_sync(
                     "SELECT pg_get_viewdef(to_regclass(%s), true) AS definition, "
                     "obj_description(to_regclass(%s), 'pg_class') AS comment",

@@ -21,6 +21,7 @@ class PFactorTask(FactorTask):
             "tushare.stock_basic",
             "tushare.index_swmember",
             "tushare.index_cimember",
+            "tinysoft.stock_industry_versioned",
         ),
         output_table="factors.p_factor",
         calc_date_key="calc_date",

@@ -50,6 +50,7 @@ class ETFFlowDailyMV(BaseFeatureView):
         "tushare.fund_etf_basic",
     ]
     refresh_strategy = "full"
+    required_definition_marker = "verified_exchange_conversion_balances"
 
     create_sql = """
         CREATE MATERIALIZED VIEW features.mv_etf_flow_daily AS
@@ -77,24 +78,40 @@ class ETFFlowDailyMV(BaseFeatureView):
                 e.ts_code,
                 e.index_code,
                 e.name,
-                e.list_date
+                e.list_date,
+                e.found_date
             FROM tushare.fund_etf_basic e
             WHERE e.index_code IN (SELECT index_code FROM target_indexes)
               -- Current index mappings define an explicitly descriptive
               -- universe. Do not remove historical shares on delisting.
         ),
         
+        -- Paired opening/closing observations for the two verified changes
+        -- of index mandate (10,000 shares, same units as fund_share).
+        -- See docs/business/p_gpa_and_etf_conversions.md for the exchange observations.
+        conversion_balances AS (
+            SELECT v.ts_code, v.effective_date, v.opening_share, v.closing_share
+            FROM (VALUES
+                ('510680.SH', '000016.SH', DATE '2015-12-15', 372.47, 372.47),
+                ('159908.SZ', '399006.SZ', DATE '2018-12-10', 3422.90, 3422.90)
+            ) v(ts_code, index_code, effective_date, opening_share, closing_share)
+            JOIN dynamic_etfs e ON e.ts_code=v.ts_code AND e.index_code=v.index_code
+                AND e.found_date=v.effective_date AND e.list_date=v.effective_date
+        ),
         -- 份额数据
         shares AS (
             SELECT 
                 s.ts_code,
                 s.trade_date,
                 s.fd_share,  -- 份额（万份）
-                e.index_code
+                e.index_code,
+                e.list_date
             FROM tushare.fund_share s
             JOIN dynamic_etfs e ON s.ts_code = e.ts_code
             WHERE s.fd_share IS NOT NULL AND s.fd_share > 0
-              AND s.trade_date >= e.list_date  -- 仅使用上市后的数据
+              -- A real post-inception observation can seed listing-day change.
+              -- Keep it through LAG, then exclude pre-listing output below.
+              AND s.trade_date >= COALESCE(e.found_date, e.list_date)
         ),
         
         -- 净值数据
@@ -113,6 +130,7 @@ class ETFFlowDailyMV(BaseFeatureView):
             SELECT 
                 s.ts_code,
                 s.trade_date,
+                s.list_date,
                 s.fd_share,
                 n.unit_nav AS unit_nav,
                 s.fd_share * n.unit_nav / 10000 AS aum,  -- 缺公开净值保持NULL
@@ -135,14 +153,15 @@ class ETFFlowDailyMV(BaseFeatureView):
         
         -- 计算净申赎
         flows AS (
-            SELECT 
-                ts_code,
-                trade_date,
-                fd_share,
-                unit_nav,
-                aum,
-                (fd_share - prev_share) * unit_nav / 10000 AS net_flow
-            FROM merged
+            SELECT m.ts_code, m.trade_date, m.unit_nav,
+                COALESCE(b.closing_share, m.fd_share) AS fd_share,
+                COALESCE(b.closing_share, m.fd_share) * m.unit_nav / 10000 AS aum,
+                CASE WHEN b.ts_code IS NOT NULL THEN (b.closing_share - b.opening_share)
+                     ELSE (m.fd_share - m.prev_share)
+                END * m.unit_nav / 10000 AS net_flow
+            FROM merged m
+            LEFT JOIN conversion_balances b ON b.ts_code=m.ts_code AND b.effective_date=m.trade_date
+            WHERE m.trade_date >= m.list_date
         ),
         
         -- 按日期汇总
@@ -208,7 +227,7 @@ class ETFFlowDailyMV(BaseFeatureView):
                 ELSE 0 
             END AS flow_momentum_down,
             -- 血缘
-            'tushare.fund_share,tushare.fund_nav,tushare.fund_etf_basic' AS _source_table,
+            'tushare.fund_share,tushare.fund_nav,tushare.fund_etf_basic;verified_exchange_conversion_balances' AS _source_table,
             NOW() AS _processed_at,
             CURRENT_DATE AS _data_version
             , FALSE AS _pit_eligible

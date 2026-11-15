@@ -163,7 +163,7 @@ class PFactorCalculator:
             set(indicators_data["ts_code"].dropna().astype(str))
         )
         self.config["factor_input_count"] = len(self._last_eligible_codes)
-        industry_data = self.data_repository.industry_classification(
+        industry_data = self.data_repository.industry_gpa_handling(
             self._last_eligible_codes, as_of_date
         )
         calc_start = time.time()
@@ -706,7 +706,7 @@ class PFactorCalculator:
         Returns:
             行业分类信息DataFrame
         """
-        return self.data_repository.industry_classification(stock_codes, as_of_date)
+        return self.data_repository.industry_gpa_handling(stock_codes, as_of_date)
 
     def _standardize_financial_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
         """财务指标标准化处理 (异常值截断 + 分位数排名)

@@ -22,6 +22,10 @@ def definition_hash(definition):
     return sha256(" ".join(definition.split()).encode()).hexdigest()
 
 
+def requires_definition_check(recipe):
+    return bool(getattr(recipe, "required_definition_marker", None) or recipe_signature(recipe))
+
+
 def definition_seal(recipe, definition):
     signature = recipe_signature(recipe)
     if not signature or not definition:
@@ -32,6 +36,9 @@ def definition_seal(recipe, definition):
 
 
 def definition_drift(recipe, definition, comment):
+    marker = getattr(recipe, "required_definition_marker", None)
+    if marker and marker not in (definition or ""):
+        return f"migration_required: {recipe.full_name} is missing {marker}"
     if recipe_signature(recipe) is None:
         return None
     expected = definition_seal(recipe, definition) if definition else None

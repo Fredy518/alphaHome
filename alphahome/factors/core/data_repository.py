@@ -13,6 +13,14 @@ from alphahome.pit.disclosure import validate_public_inputs
 from alphahome.pit.industry_evidence import select_latest_classification
 
 
+_FINANCIAL_KEYWORDS = ("银行", "证券", "保险", "信托", "期货", "基金", "金融", "投资", "资产管理", "财务公司")
+
+
+def _financial_gpa(frame):
+    labels = frame["industry_level1"].fillna("").astype(str) + " " + frame["industry_level2"].fillna("").astype(str)
+    return labels.apply(lambda value: any(key in value for key in _FINANCIAL_KEYWORDS))
+
+
 class IndustryDataUnavailable(RuntimeError):
     """Historical industry evidence is missing or violates the as-of boundary."""
 
@@ -147,6 +155,19 @@ class PFactorDataRepository:
     def industry_classification(
         self, stock_codes: List[str], as_of_date: str
     ) -> pd.DataFrame:
+        return self._read_industry(stock_codes, as_of_date, gpa_only=False)
+
+    def industry_gpa_handling(self, stock_codes: List[str], as_of_date: str) -> pd.DataFrame:
+        """Return the two inputs to P, without certifying any disputed industry labels."""
+        result = self._read_industry(stock_codes, as_of_date, gpa_only=True)
+        if result.empty:
+            return result
+        result = result[["ts_code", "obs_date", "source_method", "data_quality",
+                         "requires_special_gpa_handling", "gpa_calculation_method"]].copy()
+        result.rename(columns={"data_quality": "classification_quality"}, inplace=True)
+        return result
+
+    def _read_industry(self, stock_codes, as_of_date, *, gpa_only):
         if not stock_codes:
             return pd.DataFrame()
         try:
@@ -173,7 +194,7 @@ class PFactorDataRepository:
             return self._require_industry_coverage(result, stock_codes, as_of_date)
         self.logger.warning("%s 有%d只股票缺少PIT行业，查询历史成员记录", as_of_date, len(remaining))
         try:
-            fallback = self._fallback_industry(remaining, as_of_date)
+            fallback = self._fallback_industry(remaining, as_of_date, gpa_only=gpa_only)
         except IndustryDataUnavailable:
             raise
         except Exception as fallback_exc:
@@ -223,7 +244,7 @@ class PFactorDataRepository:
         return frame
 
     def _fallback_industry(
-        self, stock_codes: List[str], as_of_date: str
+        self, stock_codes: List[str], as_of_date: str, *, gpa_only: bool = False
     ) -> pd.DataFrame:
         active = self.context.query_dataframe(
             """
@@ -239,6 +260,7 @@ class PFactorDataRepository:
             (stock_codes, as_of_date, as_of_date),
         )
         collected: dict[str, dict] = {}
+        consensus = {}
         active = self._check_industry_evidence(active, stock_codes, as_of_date, "in_date", "sw_active")
         if not active.empty:
             active = select_latest_classification(active, as_of_date)
@@ -281,22 +303,40 @@ class PFactorDataRepository:
         if remaining:
             ci_active = self.context.query_dataframe(
                 """
+                WITH active AS (
+                    SELECT *, MAX(in_date) OVER (PARTITION BY ts_code) AS latest_start
+                    FROM tushare.index_cimember
+                    WHERE ts_code = ANY(%s) AND in_date <= %s
+                      AND (out_date IS NULL OR out_date > %s)
+                      AND (%s OR l1_name IS NOT NULL)
+                )
                 SELECT ts_code, l1_name AS industry_level1,
                        l2_name AS industry_level2, l3_name AS industry_level3,
                        l1_code AS industry_code1, l2_code AS industry_code2,
                        l3_code AS industry_code3, in_date, out_date
-                FROM tushare.index_cimember
-                WHERE ts_code = ANY(%s) AND l1_name IS NOT NULL
-                  AND in_date <= %s AND (out_date IS NULL OR out_date > %s)
-                ORDER BY ts_code, in_date DESC
+                FROM active WHERE in_date = latest_start
                 """,
-                (remaining, as_of_date, as_of_date),
+                (remaining, as_of_date, as_of_date, gpa_only),
             )
             ci_active = self._check_industry_evidence(
                 ci_active, remaining, as_of_date, "in_date", "ci_active"
             )
             if not ci_active.empty:
-                ci_active = select_latest_classification(ci_active, as_of_date)
+                candidates = ci_active
+                ci_active = select_latest_classification(candidates, as_of_date)
+                if gpa_only:
+                    for _, unresolved in ci_active.loc[ci_active.classification_ambiguous].iterrows():
+                        code = unresolved.ts_code
+                        rows = candidates.loc[(candidates.ts_code == code) & (candidates.in_date == unresolved.in_date)]
+                        labels = rows[["industry_level1", "industry_level2"]]
+                        if labels.fillna("").apply(lambda field: field.str.strip().eq("")).any().any():
+                            continue
+                        treatments = _financial_gpa(rows).unique()
+                        if len(treatments) == 1:
+                            consensus[code] = bool(treatments[0])
+                            collected[code] = {**unresolved.to_dict(), "source_method": "ci_active_gpa_consensus",
+                                               "source_table": "tushare.index_cimember"}
+                    ci_active = ci_active.loc[~ci_active.ts_code.isin(consensus)]
                 ci_active = self._check_industry_evidence(ci_active, remaining, as_of_date, "in_date", "ci_active")
                 for _, row in ci_active.iterrows():
                     collected[row["ts_code"]] = {
@@ -331,35 +371,52 @@ class PFactorDataRepository:
                         "source_table": "tushare.index_cimember",
                     }
 
+        # Only genuinely missing Tushare history reaches this source. Conflicts
+        # above still fail closed; an alternative must not hide ambiguity.
+        remaining = [code for code in stock_codes if code not in collected]
+        if remaining:
+            dated_sw = self.context.query_dataframe(
+                """
+                SELECT ts_code, trade_date AS in_date,
+                       industry_l1 AS industry_level1,
+                       industry_l2 AS industry_level2,
+                       industry_l3 AS industry_level3,
+                       level1_code AS industry_code1,
+                       level2_code AS industry_code2,
+                       level3_code AS industry_code3
+                FROM tinysoft.stock_industry_versioned
+                WHERE ts_code = ANY(%s) AND trade_date <= %s
+                  AND industry_source = 'SWHY'
+                ORDER BY ts_code, trade_date DESC
+                """, (remaining, as_of_date),
+            )
+            if not dated_sw.empty:
+                dated_sw = self._check_industry_evidence(
+                    dated_sw, remaining, as_of_date, "in_date", "tinysoft_sw"
+                )
+                dated_sw = select_latest_classification(dated_sw, as_of_date, active_only=False)
+                dated_sw = self._check_industry_evidence(
+                    dated_sw, remaining, as_of_date, "in_date", "tinysoft_sw"
+                )
+                for _, row in dated_sw.iterrows():
+                    collected[row["ts_code"]] = {
+                        **row.to_dict(), "source_method": "tinysoft_sw_dated",
+                        "source_table": "tinysoft.stock_industry_versioned",
+                    }
+
         if not collected:
             return self._require_industry_coverage(pd.DataFrame(), stock_codes, as_of_date)
 
         result = pd.DataFrame.from_records(list(collected.values()))
-        financial_keywords = (
-            "银行",
-            "证券",
-            "保险",
-            "信托",
-            "期货",
-            "基金",
-            "金融",
-            "投资",
-            "资产管理",
-            "财务公司",
-        )
-        industry_text = (
-            result["industry_level1"].fillna("").astype(str)
-            + " "
-            + result["industry_level2"].fillna("").astype(str)
-        )
-        result["requires_special_gpa_handling"] = industry_text.apply(
-            lambda value: any(key in value for key in financial_keywords)
-        )
+        result["requires_special_gpa_handling"] = _financial_gpa(result)
+        for code, handling in consensus.items():
+            result.loc[result.ts_code == code, "requires_special_gpa_handling"] = handling
         result["gpa_calculation_method"] = result["requires_special_gpa_handling"].map(
             {True: "null", False: "standard"}
         )
         result["data_source"] = result["source_table"].map({
             "tushare.index_swmember": "sw", "tushare.index_cimember": "ci",
+            "tinysoft.stock_industry_versioned": "sw",
         })
         # Membership start is source evidence, not the requested calculation date.
         result["obs_date"] = result["in_date"]

@@ -635,6 +635,19 @@ async def _async(value):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("day, factor_due", [("2026-09-15", False), ("2026-09-13", True)])
+async def test_registered_etf_flow_and_weekly_p_in_routine_plan(discovered_tasks, monkeypatch, day, factor_due):
+    from alphahome.factors.tasks.pg import PFactorTask
+    from alphahome.features.recipes.mv.market.etf_flow_daily import ETFFlowDailyMV
+
+    monkeypatch.setattr(service.FeatureRegistry, "discover", lambda: [ETFFlowDailyMV])
+    plan = await service.build_daily_update_plan(CalendarDB(), day)
+    groups = {group["key"]: group for group in plan["groups"]}
+    assert ETFFlowDailyMV.name in groups["features"]["task_names"]
+    assert (PFactorTask.name in groups["factors"]["task_names"]) == factor_due
+
+
+@pytest.mark.asyncio
 async def test_industry_discovery_rechecks_after_upstream_even_when_preview_noop(discovered_tasks):
     plan = await service.build_daily_update_plan(CalendarDB(), "2026-09-15")
     groups = {g["key"]: g for g in plan["groups"]}

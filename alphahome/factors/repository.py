@@ -18,10 +18,12 @@ _SOURCE_TIME_KEYS = {
     "factors.p_factor": "calc_date",
     "tushare.index_swmember": "in_date",
     "tushare.index_cimember": "in_date",
+    "tinysoft.stock_industry_versioned": "trade_date",
 }
 _SOURCE_UPDATE_KEYS = {
     "tushare.index_swmember": "update_time",
     "tushare.index_cimember": "update_time",
+    "tinysoft.stock_industry_versioned": "update_time",
 }
 
 

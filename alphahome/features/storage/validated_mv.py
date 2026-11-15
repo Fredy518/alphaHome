@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import asyncpg
 
 from .atomic import table_refresh_transaction
-from .definition_drift import definition_drift, recipe_signature
+from .definition_drift import definition_drift, requires_definition_check
 from .quality import validate_quality
 from .refresh_log import log_mv_refresh
 from .financial_consumption import FINANCIAL_RECIPES, certify_financial_snapshot
@@ -47,7 +47,7 @@ async def refresh_validated_mv(recipe, strategy, allow_blocking_fallback=False):
             )
             if not row or row['relkind'] != 'm':
                 raise RuntimeError('migration_required: expected a materialized view')
-            if recipe_signature(recipe):
+            if requires_definition_check(recipe):
                 installed = await connection.fetchrow(
                     "SELECT pg_get_viewdef(to_regclass($1), true) AS definition, "
                     "obj_description(to_regclass($1), 'pg_class') AS comment", recipe.full_name,

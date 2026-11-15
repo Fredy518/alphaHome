@@ -70,6 +70,87 @@ def test_stock_master_eligibility_projection_ignores_timestamp_only_updates(data
         database.execute_sync("DROP SCHEMA tushare CASCADE")
 
 
+@pytest.mark.parametrize(
+    "source, update_column",
+    [
+        (SOURCE, "updated_at"),
+        ("tushare.index_swmember", "update_time"),
+        ("tushare.index_cimember", "update_time"),
+        ("tinysoft.stock_industry_versioned", "update_time"),
+    ],
+)
+@pytest.mark.parametrize("revision_time", [T2, T1])
+async def test_consumption_audit_uses_source_timestamp_and_detects_revisions(
+    database, isolated_database_url, source, update_column, revision_time
+):
+    """GUI audits must agree with planning for both timestamp conventions."""
+    from types import SimpleNamespace
+
+    import asyncpg
+
+    from alphahome.factors.audit_service import FactorAuditService
+    from alphahome.factors.source_boundary import SNAPSHOT_XMIN_KEY
+
+    schemas = ("tushare", "tinysoft") if source.startswith("tinysoft.") else ("tushare",)
+    created = []
+    connection = None
+    try:
+        for schema in schemas:
+            database.execute_sync(f"CREATE SCHEMA {schema}")
+            created.append(schema)
+        database.execute_sync("""
+            CREATE TABLE tushare.stock_basic
+                (ts_code text PRIMARY KEY, list_status text, list_date date, delist_date date);
+            INSERT INTO tushare.stock_basic VALUES ('A', 'L', '2020-01-01', NULL);
+        """)
+        if source != SOURCE:
+            member_date = "trade_date" if source.startswith("tinysoft.") else "in_date"
+            database.execute_sync(f"""
+                CREATE TABLE {source} (
+                    ts_code text PRIMARY KEY, {member_date} date, value integer, update_time timestamp
+                );
+                INSERT INTO {source} VALUES ('A', '2026-09-11', 1, %s);
+            """, (T1,))
+        registered = FactorCoordinator.contracts()["factor_p"]
+        assert source in registered.source_tables
+        contract = replace(registered, source_tables=("tushare.stock_basic", source))
+        repository = FactorRepository(database)
+        baseline = {
+            **repository.source_watermarks(contract),
+            SNAPSHOT_XMIN_KEY: repository.snapshot_xmin(),
+        }
+        governance = FactorGovernanceStore(database)
+        run_id = governance.start_run([contract.task_name], "full", date(2026, 9, 11))
+        governance.finish_run(
+            run_id, "success", source_watermarks={contract.task_name: baseline},
+            details={"watermark_contract": WATERMARK_CONTRACT},
+        )
+        connection = await asyncpg.connect(isolated_database_url)
+        service = FactorAuditService(SimpleNamespace(
+            fetch_one=connection.fetchrow, fetch_val=connection.fetchval,
+        ))
+        async with connection.transaction(isolation="repeatable_read", readonly=True):
+            before = await service._source_consumption(contract)
+        assert before["status"] == "current"
+        assert before["changed_sources"] == []
+
+        # An unchanged timestamp still represents a new, unconsumed MVCC row.
+        database.execute_sync(
+            f"UPDATE {source} SET value=2, {update_column}=%s", (revision_time,)
+        )
+        async with connection.transaction(isolation="repeatable_read", readonly=True):
+            after = await service._source_consumption(contract)
+        assert after["status"] == "changed"
+        assert after["changed_sources"] == [source]
+        assert after["consumed_run_id"] == str(run_id)
+        assert repository.dirty_start_date(contract, baseline) == date(2026, 9, 11)
+    finally:
+        if connection is not None:
+            await connection.close()
+        for schema in created:
+            database.execute_sync(f"DROP SCHEMA {schema} CASCADE")
+
+
 def test_submitted_plan_rejects_source_drift_before_run_ledger(database, monkeypatch):
     from alphahome.common.run_models import RunPlan
 

@@ -179,11 +179,11 @@ class BaseFeatureView(ABC):
             raise RuntimeError("db_manager 未设置")
 
         try:
-            from .definition_drift import definition_drift, recipe_signature, seal_comment_sql
+            from .definition_drift import definition_drift, recipe_signature, requires_definition_check, seal_comment_sql
 
             # 检查是否已存在
             if if_not_exists and await self.exists():
-                if recipe_signature(self):
+                if requires_definition_check(self):
                     installed = await self._db_manager.fetch(
                         f"SELECT pg_get_viewdef('{self.full_name}'::regclass, true) AS definition, "
                         f"obj_description('{self.full_name}'::regclass, 'pg_class') AS comment"

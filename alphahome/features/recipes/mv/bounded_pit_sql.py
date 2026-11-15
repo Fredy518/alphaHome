@@ -52,7 +52,7 @@ def etf_event_timeline_sql(sql):
             FROM timeline t LEFT JOIN nav_events n USING(ts_code,event_date)
         ),
         merged AS (
-            SELECT s.ts_code,s.trade_date,s.fd_share,n.unit_nav,
+            SELECT s.ts_code,s.trade_date,s.list_date,s.fd_share,n.unit_nav,
                    s.fd_share*n.unit_nav/10000 AS aum,
                    LAG(s.fd_share) OVER(PARTITION BY s.ts_code ORDER BY s.trade_date) AS prev_share,
                    LAG(s.fd_share*n.unit_nav/10000) OVER(PARTITION BY s.ts_code ORDER BY s.trade_date) AS prev_aum
@@ -69,7 +69,7 @@ def etf_bounded_fund_sql(sql):
  inner=sql[left:right].strip().rstrip(',')
  marker='JOIN dynamic_etfs e ON s.ts_code = e.ts_code'
  assert inner.count(marker)==1
- inner=inner.replace(marker,'').replace('WHERE s.fd_share IS NOT NULL','WHERE s.ts_code=repair_etf.ts_code AND s.fd_share IS NOT NULL',1).replace('e.list_date','repair_etf.list_date').replace('e.index_code','repair_etf.index_code')
+ inner=inner.replace(marker,'').replace('WHERE s.fd_share IS NOT NULL','WHERE s.ts_code=repair_etf.ts_code AND s.fd_share IS NOT NULL',1).replace('e.list_date','repair_etf.list_date').replace('e.found_date','repair_etf.found_date').replace('e.index_code','repair_etf.index_code')
  marker='FROM tushare.fund_nav n JOIN dynamic_etfs e ON n.ts_code=e.ts_code'
  assert inner.count(marker)==1
  inner=inner.replace(marker,'FROM nav_source n',1)

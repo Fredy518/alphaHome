@@ -32,10 +32,11 @@ def pit(code=CODE, obs_date="2002-04-04", **overrides):
 class IndustryContext:
     db_manager = object()
 
-    def __init__(self, members=(), ci_members=(), optimized=(), helper_error=None):
+    def __init__(self, members=(), ci_members=(), optimized=(), helper_error=None, tinysoft=()):
         self.members, self.ci_members = members, ci_members
         self.optimized, self.helper_error = optimized, helper_error
         self.queries = []
+        self.tinysoft = tinysoft
 
     def query_dataframe(self, sql, params):
         self.queries.append((sql, params))
@@ -45,16 +46,24 @@ class IndustryContext:
             return pd.DataFrame(self.optimized)
         if "FROM tushare.index_swmember" in sql:
             source_rows = self.members
+        elif "FROM tinysoft.stock_industry_versioned" in sql:
+            source_rows = self.tinysoft
         else:
             assert "FROM tushare.index_cimember" in sql
             source_rows = self.ci_members
         rows = [row for row in source_rows if row["ts_code"] in params[0]]
         # Deliberately support the old unbounded query: its future result must
         # never be reached, which reproduces AH-002 through the public reader.
-        if "in_date <= %s" in sql:
+        if "in_date <= %s" in sql or "trade_date <= %s" in sql:
             rows = [row for row in rows if row["in_date"] <= params[1]]
         if "out_date IS NULL OR out_date > %s" in sql:
             rows = [row for row in rows if row["out_date"] is None or row["out_date"] > params[2]]
+        if "FROM active WHERE in_date = latest_start" in sql:
+            if not params[3]:
+                rows = [row for row in rows if row["industry_level1"] is not None]
+            latest = {code: max(row["in_date"] for row in rows if row["ts_code"] == code)
+                      for code in {row["ts_code"] for row in rows}}
+            rows = [row for row in rows if row["in_date"] == latest[row["ts_code"]]]
         frame = pd.DataFrame(sorted(rows, key=lambda row: row["in_date"], reverse=True))
         if not frame.empty and "DISTINCT ON (ts_code)" in sql:
             frame = frame.drop_duplicates("ts_code")
@@ -111,6 +120,38 @@ def test_dated_ci_membership_fills_gap_without_backdating_sw():
 def test_future_ci_membership_is_not_used():
     context = IndustryContext(ci_members=[member(in_date="2002-04-06")])
     with pytest.raises(IndustryDataUnavailable, match="industry_history_missing"):
+        reader(context).industry_classification([CODE], AS_OF)
+
+
+def test_dated_tinysoft_only_fills_missing_history_with_original_date():
+    context = IndustryContext(tinysoft=[member(in_date="2002-04-03", industry="银行")])
+    row = reader(context).industry_classification([CODE], AS_OF).iloc[0]
+    assert row.source_table == "tinysoft.stock_industry_versioned"
+    assert row.source_method == "tinysoft_sw_dated"
+    assert row.obs_date == "2002-04-03"
+    assert row.requires_special_gpa_handling
+    assert row.gpa_calculation_method == "null"
+
+
+def test_future_tinysoft_is_not_backdated():
+    context = IndustryContext(tinysoft=[member(in_date="2002-04-06")])
+    with pytest.raises(IndustryDataUnavailable, match="industry_history_missing"):
+        reader(context).industry_classification([CODE], AS_OF)
+
+
+def test_tinysoft_never_overrides_valid_or_conflicting_existing_source():
+    context = IndustryContext(members=[member()], tinysoft=[member(industry="银行")])
+    assert reader(context).industry_classification([CODE], AS_OF).iloc[0].source_method == "sw_active"
+    assert not any("tinysoft" in sql for sql, _ in context.queries)
+    context = IndustryContext(ci_members=[member(), member(industry="银行")], tinysoft=[member()])
+    with pytest.raises(IndustryDataUnavailable, match="industry_quality_invalid"):
+        reader(context).industry_classification([CODE], AS_OF)
+    assert not any("tinysoft" in sql for sql, _ in context.queries)
+
+
+def test_tinysoft_same_date_conflict_is_blocking():
+    context = IndustryContext(tinysoft=[member(), member(industry="银行")])
+    with pytest.raises(IndustryDataUnavailable, match="industry_quality_invalid:tinysoft_sw"):
         reader(context).industry_classification([CODE], AS_OF)
 
 
@@ -206,6 +247,62 @@ def test_raw_same_start_conflict_blocks_before_falling_back(source, active, reve
 
 def test_identical_raw_classifications_are_not_ambiguous():
     assert len(reader(IndustryContext(members=[member(), member()])).industry_classification([CODE], AS_OF)) == 1
+
+
+@pytest.mark.parametrize("a,b,treatment", [("有色金属","电力设备",False), ("银行","证券",True)])
+def test_p_projects_only_unanimous_gpa_from_active_ci(a,b,treatment):
+    context = IndustryContext(ci_members=[member(industry=a), member(industry=b),
+                                          member(in_date="2002-04-06", industry="保险")])
+    repo = reader(context)
+    with pytest.raises(IndustryDataUnavailable, match="industry_quality_invalid:ci_active"):
+        repo.industry_classification([CODE], AS_OF)
+    row = repo.industry_gpa_handling([CODE], AS_OF).iloc[0]
+    assert row.source_method == "ci_active_gpa_consensus" and row.classification_quality == "invalid"
+    assert bool(row.requires_special_gpa_handling) == treatment
+    assert row.gpa_calculation_method == ("null" if treatment else "standard")
+    assert "industry_level1" not in row
+
+
+@pytest.mark.parametrize("second", [member(industry="银行"), dict(member(industry="农业"),industry_level2=None)])
+def test_conflicting_or_missing_gpa_evidence_still_blocks_p(second):
+    repo = reader(IndustryContext(ci_members=[member(), second]))
+    with pytest.raises(IndustryDataUnavailable, match="industry_quality_invalid:ci_active"):
+        repo.industry_gpa_handling([CODE], AS_OF)
+
+
+def test_only_latest_active_candidates_can_block_gpa_for_missing_level_one():
+    incomplete = dict(member(), industry_level1=None)
+    with pytest.raises(IndustryDataUnavailable, match="industry_classification_unknown:ci_active"):
+        reader(IndustryContext(ci_members=[member(), incomplete])).industry_gpa_handling([CODE], AS_OF)
+    older = dict(incomplete, in_date="2002-04-01")
+    row = reader(IndustryContext(ci_members=[member(), older])).industry_gpa_handling([CODE], AS_OF).iloc[0]
+    assert row.gpa_calculation_method == "standard"
+
+
+def test_registered_p_calculator_preserves_scores_with_unanimous_ci_versions(monkeypatch):
+    from alphahome.factors.tasks.pg import PFactorTask
+    from alphahome.pit.disclosure import FINANCIAL_PIT_CONTRACT, PUBLIC_AVAILABILITY_BASIS
+
+    members = [member(industry="农业"), member("B", industry="银行"), member("C", industry="传媒")]
+    indicators = pd.DataFrame([
+        dict(ts_code=code, ann_date=AS_OF, source_available_date=AS_OF, end_date="2001-12-31",
+             pit_contract_version=FINANCIAL_PIT_CONTRACT, availability_basis=PUBLIC_AVAILABILITY_BASIS,
+             gpa_ttm=gpa, roe_excl_ttm=roe, roa_excl_ttm=roa)
+        for code, gpa, roe, roa in [(CODE, 8, 10, 5), ("B", 99, 20, 10), ("C", 18, 15, 8)]
+    ])
+
+    def compute(rows):
+        calc = PFactorTask.contract.calculator_class(context=IndustryContext(ci_members=rows))
+        monkeypatch.setattr(calc.data_repository, "eligible_indicators", lambda *_: indicators.copy())
+        return calc.compute_p_factors_pit(AS_OF, list(indicators.ts_code)).set_index("ts_code")
+
+    baseline = compute(members)
+    result = compute(members + [member(industry="工业"), member("B", industry="证券")])
+    assert set(result.index) == set(indicators.ts_code)
+    assert pd.isna(result.loc["B", "gpa"]) and result.loc[CODE, "gpa"] == 8
+    pd.testing.assert_frame_equal(result, baseline)
+    with pytest.raises(IndustryDataUnavailable, match="industry_quality_invalid:ci_active"):
+        compute(members + [member(industry="银行")])
 
 
 def test_pit_quality_is_checked_before_membership_fallback():

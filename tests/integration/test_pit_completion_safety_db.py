@@ -72,7 +72,7 @@ def test_etf_nav_publication_boundary_no_unit_nav_invention_and_delisting_histor
             cur.execute('CREATE SCHEMA IF NOT EXISTS tushare;CREATE SCHEMA IF NOT EXISTS features')
             for t in ('fund_share','fund_nav','fund_etf_basic'):
                 cur.execute('SELECT to_regclass(%s)',('tushare.'+t,));assert cur.fetchone()[0] is None
-            cur.execute('CREATE TABLE tushare.fund_etf_basic(ts_code text,index_code text,name text,list_date date,status text)')
+            cur.execute('CREATE TABLE tushare.fund_etf_basic(ts_code text,index_code text,name text,list_date date,status text,found_date date)')
             cur.execute('CREATE TABLE tushare.fund_share(ts_code text,trade_date date,fd_share numeric)')
             cur.execute('CREATE TABLE tushare.fund_nav(ts_code text,nav_date date,ann_date date,unit_nav numeric)')
             cur.execute("INSERT INTO tushare.fund_etf_basic VALUES('X','000016.SH','X','2024-01-01','D')")
