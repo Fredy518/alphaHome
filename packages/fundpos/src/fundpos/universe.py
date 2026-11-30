@@ -22,6 +22,51 @@ def load_frozen_pilot(root: Path, universe_config: dict) -> pd.DataFrame:
     return pilot
 
 
+def audit_frozen_scope(pilot, funds, estimates, valuation_date):
+    """Reconcile product identities using the lifecycle evidence in this run's input."""
+    day = pd.Timestamp(valuation_date).normalize()
+    expected = set(pilot.master_code)
+    actual = set(estimates.master_code)
+    if estimates.master_code.isna().any() or not estimates.master_code.is_unique:
+        raise ValueError("Missing or duplicate estimate product ID")
+    if actual - expected:
+        raise ValueError(f"Unexpected estimate products: {sorted(actual - expected)}")
+    shares = funds.assign(master_code=funds.master_code.fillna(funds.fund_code))
+    if not shares.fund_code.is_unique:
+        raise ValueError("Duplicate share lifecycle records in the frozen input")
+    skipped = []
+    for product in pilot.sort_values("master_code").itertuples(index=False):
+        members = shares.loc[shares.master_code.eq(product.master_code)]
+        # A missing share or an unknown lifecycle cannot prove a product was liquidated.
+        known = set(product.share_codes).issubset(members.fund_code) and not members.empty
+        found = pd.to_datetime(members.found_date)
+        eligible = members.loc[found.le(day)]
+        ends = pd.to_datetime(eligible.liquidation_date)
+        closed = (known and found.notna().all() and not eligible.empty
+                  and ends.notna().all() and ends.ge(found.loc[eligible.index]).all()
+                  and ends.le(day).all())
+        if closed:
+            if product.master_code in actual:
+                raise ValueError(f"Liquidated product present in estimates: {product.master_code}")
+            skipped.append({
+                "master_code": product.master_code,
+                "reason": "LIQUIDATED_ON_OR_BEFORE_VALUATION_DATE",
+                "liquidation_date": ends.max().date().isoformat(),
+                "share_liquidation_dates": {
+                    code: end.date().isoformat()
+                    for code, end in zip(eligible.fund_code, ends, strict=True)
+                },
+            })
+        elif product.master_code not in actual:
+            raise ValueError(f"Missing frozen product without liquidation evidence: {product.master_code}")
+    return {
+        "valuation_date": day.date().isoformat(),
+        "frozen_count": len(pilot),
+        "estimated_count": len(estimates),
+        "skipped_products": skipped,
+    }
+
+
 def _latest_contract(constraints: pd.DataFrame, fund_code: str, at, cutoff):
     if constraints.empty:
         return None

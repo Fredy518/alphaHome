@@ -46,7 +46,7 @@ from fundpos.fixed_income_validation import (
 from fundpos.normalization import conditional_next_day_nav_availability
 from fundpos.report_evidence import _challenge_cookie, report_period_from_title
 from fundpos.storage import atomic_json, code_fingerprint
-from fundpos.universe import fixed_income_plus_universe, select_fixed_count
+from fundpos.universe import audit_frozen_scope, fixed_income_plus_universe, select_fixed_count
 
 
 def fi_matrix(seed=3):
@@ -517,6 +517,32 @@ def test_balance_sheet_leverage_is_a_separate_dated_scenario():
     assert diagnostics["primary_scenario"] == "last_disclosed_leverage"
     assert "last_disclosed_leverage" in set(scenarios.scenario)
     assert result.financing == pytest.approx(0.2, abs=1e-6)
+
+def test_frozen_scope_uses_last_share_liquidation_on_valuation_day():
+    pilot = pd.DataFrame({"master_code": ["A", "B"], "share_codes": [["A", "C"], ["B"]]})
+    funds = pd.DataFrame({
+        "master_code": ["A", "A", "B"], "fund_code": ["A", "C", "B"],
+        "found_date": ["2020-01-01"] * 3,
+        "liquidation_date": ["2026-10-08", "2026-11-04", None],
+    })
+    results = pd.DataFrame({"master_code": ["B"]})
+    audit = audit_frozen_scope(pilot, funds, results, "2026-11-04")
+    assert audit["estimated_count"] == 1
+    assert audit["skipped_products"] == [{
+        "master_code": "A", "reason": "LIQUIDATED_ON_OR_BEFORE_VALUATION_DATE",
+        "liquidation_date": "2026-11-04",
+        "share_liquidation_dates": {"A": "2026-10-08", "C": "2026-11-04"},
+    }]
+    with pytest.raises(ValueError, match="without liquidation evidence"):
+        audit_frozen_scope(pilot, funds, results, "2026-11-03")
+    for incomplete in (funds.drop(index=1), funds.assign(liquidation_date=None)):
+        with pytest.raises(ValueError, match="without liquidation evidence"):
+            audit_frozen_scope(pilot, incomplete, results, "2026-11-30")
+    with pytest.raises(ValueError, match="Unexpected estimate products"):
+        audit_frozen_scope(pilot, funds, pd.DataFrame({"master_code": ["A", "X"]}), "2026-10-01")
+    with pytest.raises(ValueError, match="Liquidated product present"):
+        audit_frozen_scope(pilot, funds, pilot[["master_code"]], "2026-11-30")
+
 
 def universe_frames():
     funds = pd.DataFrame({"fund_code": ["F1", "F2"], "fund_name": ["一", "二"],

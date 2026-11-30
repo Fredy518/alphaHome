@@ -40,7 +40,7 @@ from .normalization import aum_at_date
 from .pipeline import build_holdings
 from .pit import available, available_nav, dates
 from .storage import atomic_json, atomic_parquet, code_fingerprint, frame_hash, git_revision
-from .universe import fixed_income_plus_universe
+from .universe import audit_frozen_scope, fixed_income_plus_universe
 
 
 def fixed_income_constraints_from_row(row: pd.Series) -> FixedIncomeConstraints:
@@ -852,11 +852,12 @@ def compute_fixed_income_date(settings: Settings, bundle: DataBundle, valuation_
 
 def run_fixed_income_estimate(settings: Settings, bundle: DataBundle, valuation_date, cutoff,
                               previous_results=None, *, selected_products=None,
-                              model_family="fixed_income_plus"):
+                              model_family="fixed_income_plus", frozen_members=None):
     output = settings.path("output_dir")
     output.mkdir(parents=True, exist_ok=True)
     state_hash = frame_hash(previous_results) if previous_results is not None else "none"
-    identity = hashlib.sha256(f"v3|{settings.fingerprint}|{bundle.fingerprint}|{code_fingerprint(settings.root)}|{cutoff}|{state_hash}|{sorted(selected_products or [])}".encode()).hexdigest()
+    scope_key = "|frozen-pilot" if frozen_members is not None else ""
+    identity = hashlib.sha256(f"v3|{settings.fingerprint}|{bundle.fingerprint}|{code_fingerprint(settings.root)}|{cutoff}|{state_hash}|{sorted(selected_products or [])}{scope_key}".encode()).hexdigest()
     directory = output / "runs" / (
         f"{pd.Timestamp(valuation_date):%Y-%m-%d}_{model_family}_{identity[:24]}"
     )
@@ -897,5 +898,9 @@ def run_fixed_income_estimate(settings: Settings, bundle: DataBundle, valuation_
                 else "fundpos_v3_fixed_income_plus_20260912"
             ),
             "provenance": bundle.provenance}
+        if frozen_members is not None:
+            manifest["frozen_scope_audit"] = audit_frozen_scope(
+                frozen_members, bundle["funds"], estimates, valuation_date
+            )
         atomic_json(directory / "manifest.json", manifest)
     return directory

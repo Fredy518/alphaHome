@@ -172,6 +172,7 @@ def load_inputs(args, settings, start, end):
 def execute(args):
     settings = Settings.load(args.config)
     selected_products = None
+    frozen_members = None
     if getattr(args, "scope", None) == "v3-pilot":
         pilot = load_frozen_pilot(settings.root, settings.values["universe"])
         if getattr(args, "family", None) == "equity":
@@ -179,6 +180,10 @@ def execute(args):
         elif getattr(args, "family", None) == "convertible_dominant":
             pilot = pilot.loc[pilot.selection_group.eq("convertible_dominant")]
         selected_products = set(pilot.master_code)
+        frozen_members = (
+            pilot.loc[pilot.category.ne("增强指数型")]
+            if getattr(args, "family", None) == "fixed_income_plus" else pilot
+        )
     if getattr(args, "model", None):
         settings = settings.with_model(name=args.model, prior_penalty=0.0, smooth_penalty=0.0)
     elif (
@@ -492,6 +497,7 @@ def execute(args):
             cutoff,
             selected_products=selected_products,
             model_family=args.family,
+            frozen_members=frozen_members,
         )
     else:
         run = run_estimate(
@@ -501,6 +507,7 @@ def execute(args):
             cutoff,
             categories=("增强指数型",) if args.scope == "v3-pilot" else CATEGORIES,
             selected_products=selected_products,
+            frozen_members=frozen_members,
             scope_version=(
                 "fundpos_v3_enhanced_index_20260912"
                 if args.scope == "v3-pilot"

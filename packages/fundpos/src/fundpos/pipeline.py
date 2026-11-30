@@ -26,6 +26,7 @@ from .pit import (
 )
 from .reconstruction import market_cap_bridge, reconstruct_portfolio
 from .storage import atomic_json, atomic_parquet, code_fingerprint, frame_hash, git_revision
+from .universe import audit_frozen_scope
 
 
 def select_constraints(
@@ -420,6 +421,7 @@ def run_estimate(
     categories=CATEGORIES,
     selected_products: set[str] | None = None,
     scope_version="configured",
+    frozen_members=None,
 ) -> Path:
     output = settings.path("output_dir")
     output.mkdir(parents=True, exist_ok=True)
@@ -430,9 +432,10 @@ def run_estimate(
     import hashlib
 
     state_hash = frame_hash(previous_results) if previous_results is not None else "none"
+    scope_key = "|frozen-pilot" if frozen_members is not None else ""
     identity = hashlib.sha256(
         f"{settings.fingerprint}|{digest}|{code}|{cutoff}|{state_hash}|"
-        f"{tuple(categories)}|{sorted(selected_products or [])}|{scope_version}".encode()
+        f"{tuple(categories)}|{sorted(selected_products or [])}|{scope_version}{scope_key}".encode()
     ).hexdigest()
     name = f"{day}_{model['name']}_{identity[:24]}"
     directory = output / "runs" / name
@@ -496,6 +499,10 @@ def run_estimate(
             and bundle.provenance.get("universe_scope") == "all_active_equity_metadata"
             and not bundle.provenance.get("synthetic")
         )
+        if frozen_members is not None:
+            manifest["frozen_scope_audit"] = audit_frozen_scope(
+                frozen_members, bundle["funds"], results, valuation_date
+            )
         atomic_json(done, manifest)
         if publish:
             publication_dir = output

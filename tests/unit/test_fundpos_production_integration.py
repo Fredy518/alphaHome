@@ -211,3 +211,26 @@ def test_state_bootstrap_is_idempotent_and_rejects_corruption(tmp_path):
     (state / "supplements" / "evidence.bin").write_bytes(b"changed")
     with pytest.raises(FundposStateError, match="hash differs"):
         bootstrap_fundpos_state(engine, state)
+
+
+def test_liquidation_accounts_for_missing_product_without_inflating_coverage():
+    skip = {"master_code": "006952.OF", "liquidation_date": "2026-11-04",
+            "share_liquidation_dates": {"006952.OF": "2026-11-04"},
+            "reason": "LIQUIDATED_ON_OR_BEFORE_VALUATION_DATE"}
+    audit = {"valuation_date": "2026-11-30", "frozen_count": 90,
+             "estimated_count": 89, "skipped_products": [skip]}
+    manifest = {
+        "model_family": "fixed_income_plus", "valuation_date": "2026-11-30",
+        "information_cutoff": "2026-12-02", "status_counts": {"degraded": 65, "unavailable": 24},
+        "reason_counts": {"UNIVERSE_RULES_NOT_MET": 19, "STALE_NAV": 5},
+        "provenance": {"provider": "alphadb", "sql_mode": "read_only"}, "frozen_scope_audit": audit,
+    }
+    opts = dict(family="fixed_income_plus", minimum_count_coverage=0.8,
+                expected_universe_count=90, non_applicable_reasons=["UNIVERSE_RULES_NOT_MET"])
+    result = assess_run_manifest(manifest, **opts)
+    assert result["frozen_scope_audit"] == audit
+    assert result["total_count"] == 89 and result["count_coverage"] == pytest.approx(65 / 70)
+    skip["liquidation_date"] = "2026-12-01"
+    skip["share_liquidation_dates"]["006952.OF"] = "2026-12-01"
+    with pytest.raises(FundposProductionError, match="Invalid liquidation"):
+        assess_run_manifest(manifest, **opts)

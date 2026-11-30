@@ -14,7 +14,7 @@ import subprocess
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -307,9 +307,26 @@ def assess_run_manifest(
     if not isinstance(status_counts, Mapping) or not status_counts:
         raise FundposProductionError("Run manifest has no status_counts")
     total = sum(int(value) for value in status_counts.values())
-    if expected_universe_count is not None and total != expected_universe_count:
+    scope_audit = manifest.get("frozen_scope_audit")
+    frozen_count = total
+    if scope_audit is not None:
+        skipped = scope_audit["skipped_products"]
+        valuation_date = date.fromisoformat(manifest["valuation_date"])
+        if (scope_audit["valuation_date"] != manifest["valuation_date"]
+                or scope_audit["estimated_count"] != total
+                or scope_audit["frozen_count"] != total + len(skipped)
+                or len({row["master_code"] for row in skipped}) != len(skipped)):
+            raise FundposProductionError("Inconsistent frozen scope audit")
+        for row in skipped:
+            share_dates = row.get("share_liquidation_dates") or {}
+            if (not row["master_code"] or row["reason"] != "LIQUIDATED_ON_OR_BEFORE_VALUATION_DATE"
+                    or not share_dates or max(share_dates.values()) != row["liquidation_date"]
+                    or date.fromisoformat(row["liquidation_date"]) > valuation_date):
+                raise FundposProductionError("Invalid liquidation in frozen scope audit")
+        frozen_count = scope_audit["frozen_count"]
+    if expected_universe_count is not None and frozen_count != expected_universe_count:
         raise FundposProductionError(
-            f"{family} universe count {total} differs from frozen scope "
+            f"{family} universe count {frozen_count} differs from frozen scope "
             f"count {expected_universe_count}"
         )
     if expected_scope_version is not None and (
@@ -364,6 +381,7 @@ def assess_run_manifest(
         "not_applicable_count": not_applicable,
         "count_coverage": coverage,
         "raw_count_coverage": raw_coverage,
+        "frozen_scope_audit": scope_audit,
         "status_counts": dict(status_counts),
         "reason_counts": dict(reason_counts),
         "complete": bool(manifest.get("complete", False)),
@@ -547,6 +565,8 @@ class FundposProductionRunner:
         if not manifest_path.exists():
             raise FundposProductionError(f"Missing run manifest: {manifest_path}")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if self.config.scope == "v3-pilot" and not manifest.get("frozen_scope_audit"):
+            raise FundposProductionError("Missing product-level frozen scope audit")
         assessment = assess_run_manifest(
             manifest,
             family=family,
