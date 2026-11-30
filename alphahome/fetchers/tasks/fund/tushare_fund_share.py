@@ -11,10 +11,11 @@
 - 深市 ETF 日期按每条交易所历史记录核验；沪深最新日期差不作为历史纠偏依据。
 - REITs/LOF 口径不同，保留供应商日期，不套用 ETF 的日期修正。
 - 缺少交易所记录的整只产品保留原始标签并明确警告；不认证其历史可得性。
-- 缺少日期或数值证据时中止该批次，保留现有记录；新收件版本留档。
+- 缺少交易所日期/数值证据时中止；完整交易所记录优先于不一致的供应商数值，差异留档。
 """
 
 import asyncio
+import json
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -183,7 +184,50 @@ class TushareFundShareTask(TushareTask):
         days = pd.to_datetime(calendar.loc[pd.to_numeric(calendar.is_open, errors="coerce") == 1, "cal_date"], errors="raise")
         if stop_event is not None and stop_event.is_set():
             raise asyncio.CancelledError()
-        result = reconcile_share_dates(data, reference, days, start_ts, end_ts, retain_unreferenced=True)
+        # A terminated fund can retain a vendor label after the exchange has
+        # stopped reporting its size. Keep dated exchange observations intact.
+        last_reference = pd.to_datetime(reference.groupby("ts_code").trade_date.max())
+        trailing = data.loc[
+            data.trade_date.between(start_ts, end_ts)
+            & data.trade_date.isin(reference.trade_date)
+            & data.trade_date.gt(data.ts_code.map(last_reference))
+        ]
+        if not trailing.empty:
+            ended = await self.db.fetch(
+                """SELECT ts_code, due_date FROM tushare.fund_basic
+                   WHERE ts_code = ANY($1::text[]) AND status = 'D'
+                     AND due_date IS NOT NULL AND due_date <= delist_date
+                     AND delist_date <= $2""",
+                trailing.ts_code.unique().tolist(), end_ts.date(),
+            )
+            due_dates = {row["ts_code"]: pd.Timestamp(row["due_date"]) for row in ended}
+            if due_dates:
+                omitted = trailing[trailing.trade_date.gt(trailing.ts_code.map(due_dates))]
+                if not omitted.empty:
+                    self.logger.warning(
+                        "fund_share 已清盘退市产品的供应商尾部记录缺少当日交易所份额，本批不写入: %s",
+                        [(r.ts_code, str(r.trade_date.date())) for r in omitted.itertuples()],
+                    )
+                    data = data.drop(index=omitted.index)
+        result = reconcile_share_dates(
+            data, reference, days, start_ts, end_ts, retain_unreferenced=True,
+            allow_exchange_value_corrections=True,
+            allow_exchange_missing_rows=True,
+        )
+        recovered = result.attrs.get('exchange_missing_rows_recovered', [])
+        if recovered:
+            self.logger.warning('fund_share 供应商缺失日期由交易所原始逐日记录补齐: %s',
+                                json.dumps(recovered, ensure_ascii=False))
+        corrections = result.attrs.get('exchange_value_corrections', [])
+        closed_labels = result.attrs.get('closed_label_evidence', [])
+        if closed_labels:
+            self.logger.warning('fund_share 非交易日供应商标签由交易所逐日等值记录核实: %s',
+                                json.dumps(closed_labels, ensure_ascii=False))
+        if corrections:
+            self.logger.warning(
+                'fund_share 按逐日交易所原始记录修正 %s 条供应商数值差异；新旧入库值保留收件版本: %s',
+                len(corrections), json.dumps(corrections, ensure_ascii=False),
+            )
         unverified = result.attrs.get('unverified_sz_etf_codes', [])
         if unverified:
             self.logger.warning("fund_share %s 只深市产品无交易所记录，保留供应商原始日期且未认证: %s", len(unverified), ','.join(unverified))

@@ -136,13 +136,30 @@ class TushareIndexWeightTask(TushareTask):
         latest_complete_month_end = today.replace(day=1) - timedelta(days=1)
 
         if last_date and last_date.year == today.year and last_date.month == today.month:
+            self._smart_skip_reason = f"SMART 模式最新指数权重日期 {last_date:%Y-%m-%d} 已覆盖当前月份"
             self.logger.info(f"任务 {self.name}: 最新数据已是当前月份，跳过本次执行。")
             return None
 
-        if last_date and last_date >= latest_complete_month_end:
+        latest_complete_session = latest_complete_month_end
+        # Monthly weights carry the final trading date, which can precede a
+        # weekend/holiday month-end. Require the calendar boundary to exist.
+        if last_date and last_date < latest_complete_month_end:
+            calendar = await self.db.fetch_one(
+                """SELECT MAX(cal_date) FILTER (WHERE is_open=1) AS last_open,
+                          MAX(cal_date) AS calendar_end
+                   FROM rawdata.others_calendar
+                   WHERE exchange='SSE' AND cal_date BETWEEN $1 AND $2""",
+                latest_complete_month_end.replace(day=1), latest_complete_month_end,
+            )
+            if not calendar or calendar['calendar_end'] != latest_complete_month_end or not calendar['last_open']:
+                raise ValueError('index_weight_month_end_calendar_missing')
+            latest_complete_session = calendar['last_open']
+
+        if last_date and last_date >= latest_complete_session:
             self._smart_skip_reason = (
                 f"SMART 模式最新指数权重日期 {last_date:%Y-%m-%d} 已覆盖最近完整月末 "
-                f"{latest_complete_month_end:%Y-%m-%d}；当前月份尚未结束"
+                f"{latest_complete_month_end:%Y-%m-%d} 的最后交易日 "
+                f"{latest_complete_session:%Y-%m-%d}；当前月份尚未结束"
             )
             self.logger.info("任务 %s: %s", self.name, self._smart_skip_reason)
             return None

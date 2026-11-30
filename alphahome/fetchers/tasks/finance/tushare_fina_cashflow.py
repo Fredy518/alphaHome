@@ -25,6 +25,7 @@ class TushareFinaCashflowTask(TushareTask):
     primary_keys = ["ts_code", "end_date", "f_ann_date"]
     reject_conflicting_primary_keys = True
     archive_source_versions = True
+    financial_revision_flag = "update_flag"
     date_column = "f_ann_date"
     default_start_date = "19901231"  # 最早的财报日期
 
@@ -50,6 +51,7 @@ class TushareFinaCashflowTask(TushareTask):
         "end_date",
         "report_type",
         "comp_type",
+        "update_flag",
         "net_profit",
         "finan_exp",
         "c_fr_sale_sg",

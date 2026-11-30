@@ -2,15 +2,13 @@
 # -*- coding: utf-8 -*-
 
 """
-东方财富板块成分 (dc_member) 全量更新任务
-获取东方财富板块成分数据，每次执行时替换数据库中的旧数据。
-此任务仅支持全量更新模式，智能增量和手动增量模式会跳过执行。
-
-{{ AURA-X: [Redesign] - 重新设计东方财富板块成分任务，仅支持全量更新. Source: tushare.pro/document/2?doc_id=363 }}
-{{ AURA-X: [Note] - 此任务仅支持全量更新，其他更新模式将跳过执行 }}
-{{ AURA-X: [Algorithm] - 数据分组算法：按 [ts_code, con_code] 分组，计算 in_date/out_date }}
+东方财富板块成分 (dc_member) 月末快照。
+支持全量、智能和手动更新，以标准日历中每个完整月份的最后交易日取数。
+通过业务键 UPSERT 保留各月快照，不将周末日历月末冒充交易日期。
+接口说明：tushare.pro/document/2?doc_id=363
 """
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 from datetime import datetime
@@ -21,6 +19,7 @@ import pandas as pd
 from ...sources.tushare.tushare_task import TushareTask
 from ....common.task_system.task_decorator import task_register
 from ....common.constants import UpdateTypes
+from .month_end_batches import month_end_batches
 
 # logger 由 Task 基类提供
 # logger = logging.getLogger(__name__)
@@ -28,7 +27,7 @@ from ....common.constants import UpdateTypes
 
 @task_register()
 class TushareStockDcMemberTask(TushareTask):
-    """获取东方财富板块成分信息 (仅支持全量更新)"""
+    """获取东方财富板块成分月末交易日快照。"""
 
     # 1. 核心属性
     name = "tushare_stock_dcmember"
@@ -86,6 +85,38 @@ class TushareStockDcMemberTask(TushareTask):
     # 8. 分批配置
     batch_trade_days = 1  # 每个批次的交易日数量 (1个交易日)
 
+    async def fetch_batch(self, params, stop_event=None):
+        try:
+            return await super().fetch_batch(params, stop_event)
+        except ValueError as exc:
+            reason = str(exc).lower()
+            if set(params) != {"trade_date"} or "50101" not in reason or "offset" not in reason:
+                raise
+
+        day = params["trade_date"]
+        boards = await self.api.query(
+            api_name="dc_index", fields=["ts_code", "trade_date"], trade_date=day,
+            limit=self.page_size, stop_event=stop_event,
+        )
+        if (boards is None or boards.empty or boards.ts_code.isna().any()
+                or boards.ts_code.duplicated().any() or not boards.trade_date.eq(day).all()):
+            raise ValueError(f"{day} 东财当日板块清单不完整")
+        frames = []
+        self.logger.info("%s 月末成分超过分页上限，按当日 %d 个板块逐个采集", day, len(boards))
+        for code in boards.ts_code:
+            if stop_event is not None and stop_event.is_set():
+                raise asyncio.CancelledError()
+            frame = await super().fetch_batch({**params, "ts_code": code}, stop_event)
+            if frame is not None and not frame.empty:
+                if not frame.ts_code.eq(code).all() or not pd.to_datetime(frame.trade_date).eq(pd.Timestamp(day)).all():
+                    raise ValueError(f"{day} {code} 成分响应包含其他板块或日期")
+                if frame.con_code.isna().any() or frame.con_code.duplicated().any():
+                    raise ValueError(f"{day} {code} 成分业务键缺失或重复")
+                frames.append(frame)
+        if not frames:
+            raise ValueError(f"{day} 所有板块的成分均为空")
+        return pd.concat(frames, ignore_index=True)
+
     async def get_batch_list(self, **kwargs: Any) -> List[Dict]:
         """
         生成批处理参数列表。
@@ -118,12 +149,7 @@ class TushareStockDcMemberTask(TushareTask):
                 return []
 
             # 生成指定日期范围内的所有月末交易日
-            months = pd.date_range(start=start_date, end=end_date, freq='ME')
-
-            batch_list = []
-            for month_end in months:
-                trade_date = month_end.strftime('%Y%m%d')
-                batch_list.append({"trade_date": trade_date})
+            batch_list = await month_end_batches(start_date, end_date, self.db)
 
             self.logger.info(f"任务 {self.name}: 手动增量模式，从 {start_date.strftime('%Y-%m-%d')} 到 {end_date.strftime('%Y-%m-%d')}，生成 {len(batch_list)} 个批次")
             return batch_list
@@ -134,13 +160,7 @@ class TushareStockDcMemberTask(TushareTask):
             end_date = pd.to_datetime(kwargs.get("end_date") or pd.Timestamp.now())
 
             # 生成月份列表
-            months = pd.date_range(start=start_date, end=end_date, freq='ME')
-
-            batch_list = []
-            for month_end in months:
-                # 获取该月的月末交易日（简化处理，直接使用月末日期）
-                trade_date = month_end.strftime('%Y%m%d')
-                batch_list.append({"trade_date": trade_date})
+            batch_list = await month_end_batches(start_date, end_date, self.db)
 
             self.logger.info(f"任务 {self.name}: 全量更新模式，生成 {len(batch_list)} 个月的批次")
             return batch_list
@@ -161,12 +181,7 @@ class TushareStockDcMemberTask(TushareTask):
             end_date = pd.to_datetime(kwargs.get("end_date") or pd.Timestamp.now())
 
             # 生成从start_date到end_date的所有月末交易日
-            months = pd.date_range(start=start_date, end=end_date, freq='ME')
-
-            batch_list = []
-            for month_end in months:
-                trade_date = month_end.strftime('%Y%m%d')
-                batch_list.append({"trade_date": trade_date})
+            batch_list = await month_end_batches(start_date, end_date, self.db)
 
             if not batch_list:
                 self._smart_skip_reason = (

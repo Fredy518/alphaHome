@@ -30,7 +30,7 @@ def test_unfinished_or_noop_tasks_cannot_advance_consumption(status):
     assert consumed_watermarks(task_result(status), {SOURCE: T1}) == {}
 
 
-@pytest.mark.parametrize("mode, start, expected", [("smart", None, True), ("full", None, True), ("manual", "2026-09-11", False), ("smart", "2026-09-11", False)])
+@pytest.mark.parametrize("mode, start, expected", [("smart", None, True), ("full", None, True), ("manual", "2026-09-11", False), ("smart", "2026-09-11", False), ("manual", "2024-09-13", True), ("manual", "2024-09-14", False)])
 def test_run_stores_end_observation_separately_and_limits_scope(monkeypatch, mode, start, expected):
     db = SimpleNamespace(fetch_sync=Mock(), _get_sync_connection=Mock())
     coordinator = FactorCoordinator(db)

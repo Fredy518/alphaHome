@@ -32,7 +32,7 @@ class _PlanRepository:
     def missing_dates(self, contract, _start, _end):
         return list(self.missing.get(contract.task_name, []))
 
-    def dirty_start_date(self, _contract, _watermarks):
+    def dirty_start_date(self, _contract, _watermarks, *, first_g_date=None):
         return None
 
     def source_watermarks(self, _contract):

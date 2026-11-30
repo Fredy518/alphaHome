@@ -110,7 +110,9 @@ class TushareStockThsDailyTask(TushareTask):
         (lambda df: df["open"] > 0, "开盘点位必须为正数"),
         (lambda df: df["high"] > 0, "最高点位必须为正数"),
         (lambda df: df["low"] > 0, "最低点位必须为正数"),
-        (lambda df: df["volume"] >= 0, "成交量不能为负数"),
+        # Some source indices do not publish volume. NULL remains unknown and
+        # must not be filled with zero or described as a negative observation.
+        (lambda df: (df["volume"] >= 0) | df["volume"].isna(), "成交量不能为负数（未提供则保留空值）"),
         (lambda df: df["high"] >= df["low"], "最高点位不能低于最低点位"),
         (lambda df: df["high"] >= df["open"], "最高点位不能低于开盘点位"),
         (lambda df: df["high"] >= df["close"], "最高点位不能低于收盘点位"),

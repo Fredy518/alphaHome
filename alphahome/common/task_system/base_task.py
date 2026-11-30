@@ -573,6 +573,15 @@ class BaseTask(ABC):
             if stop_event and stop_event.is_set():
                 raise asyncio.CancelledError("任务在 _ensure_table_exists 后被取消")
 
+        # pandas deep-copies attrs on each column selection. Keep the received
+        # response archive outside row/column operations, and reattach only at
+        # the persistence boundary. Never mutate the caller's metadata.
+        received_versions = data.attrs.get('received_source_versions')
+        if received_versions is not None:
+            original_attrs = data.attrs
+            data = pd.DataFrame(data, copy=True)
+            data.attrs = {k: v for k, v in original_attrs.items() if k != 'received_source_versions'}
+
         # 新增：在保存前根据主键去重
         if self.primary_keys and not data.empty:
             # 主键必须先按数据库 COPY 路径的规则清洗，再判断重复。
@@ -585,6 +594,18 @@ class BaseTask(ABC):
                 data = data.copy()
                 for pk_col in valid_primary_keys:
                     data[pk_col] = data[pk_col].map(normalize_database_string)
+
+            revision_flag = getattr(self, 'financial_revision_flag', None)
+            if revision_flag and valid_primary_keys:
+                from ..financial_source_versions import resolve_financial_source_versions
+                data = resolve_financial_source_versions(
+                    data, valid_primary_keys, revision_flag, self.timestamp_column_name,
+                    source_table=f"{getattr(self, 'data_source', '')}.{self.table_name}",
+                )
+                resolved_versions = data.attrs.pop('received_source_versions', None)
+                if resolved_versions:
+                    received_versions = (received_versions + resolved_versions
+                                         if received_versions else resolved_versions)
 
             initial_rows = len(data)
             # 确保主键列存在
@@ -658,6 +679,7 @@ class BaseTask(ABC):
 
         if (
             self.allow_partial_batch_save
+            and not received_versions  # Keep the source versions and selected rows in one transaction.
             and not data.empty
             and save_batch_size > 0
             and len(data) > save_batch_size
@@ -683,6 +705,8 @@ class BaseTask(ABC):
                 )
             else:
                 self.logger.info(f"数据量 ({len(data)} 行) 小于等于批次大小 ({save_batch_size} 行)，将一次性保存。")
+            if received_versions is not None:
+                data.attrs['received_source_versions'] = received_versions
             total_affected_rows = await self._save_to_database(data, stop_event=stop_event)
 
         if stop_event and stop_event.is_set():

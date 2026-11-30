@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta
+from datetime import date
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -165,3 +167,34 @@ async def test_index_weight_smart_skips_incomplete_current_month(monkeypatch):
     assert await task._determine_date_range() is None
     assert latest_complete_month_end.isoformat() in task._smart_skip_reason
     assert "当前月份尚未结束" in task._smart_skip_reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('latest,skip', [(date(2026,10,30), True), (date(2026,10,29), False)])
+async def test_index_weight_uses_last_complete_month_trading_day(monkeypatch, latest, skip):
+    from alphahome.fetchers.tasks.index import tushare_index_weight as module
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return cls(2026,11,8)
+    monkeypatch.setattr(module, 'datetime', Clock)
+    db = AsyncMock()
+    db.fetch_one.return_value = {'last_open': date(2026,10,30), 'calendar_end': date(2026,10,31)}
+    task = TushareIndexWeightTask(db_connection=db, api_token='test-token', api=object())
+    monkeypatch.setattr(task, 'get_latest_date', AsyncMock(return_value=latest))
+    result = await task._determine_date_range()
+    assert (result is None) == skip
+    if skip:
+        assert '2026-10-30' in task._smart_skip_reason
+    else:
+        assert result['start_date'] == '20261030'
+
+
+@pytest.mark.asyncio
+async def test_index_weight_missing_calendar_boundary_does_not_skip(monkeypatch):
+    db = AsyncMock()
+    db.fetch_one.return_value = {'last_open': None, 'calendar_end': None}
+    task = TushareIndexWeightTask(db_connection=db, api_token='test-token', api=object())
+    monkeypatch.setattr(task, 'get_latest_date', AsyncMock(return_value=date(2020,1,1)))
+    with pytest.raises(ValueError, match='calendar_missing'):
+        await task._determine_date_range()

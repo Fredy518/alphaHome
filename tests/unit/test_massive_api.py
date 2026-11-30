@@ -8,6 +8,20 @@ import requests
 from alphahome.fetchers.sources.massive.massive_api import MassiveAPI, MassiveAPIError
 
 
+@pytest.mark.asyncio
+async def test_delayed_grouped_bars_require_opt_in_and_valid_counts(api):
+    body = {"status": "DELAYED", "resultsCount": 1, "results": [{"T": "A"}]}
+    api._get = Mock(return_value=response(body))
+    path = "/v2/aggs/grouped/locale/us/market/stocks/2026-11-13"
+    with pytest.raises(MassiveAPIError):
+        await api.request(path)
+    assert await api.request(path, allow_delayed=True) == body
+    for invalid in [dict(body, resultsCount=2), dict(body, status="NOT_AUTHORIZED")]:
+        api._get = Mock(return_value=response(invalid))
+        with pytest.raises(MassiveAPIError):
+            await api.request(path, allow_delayed=True)
+
+
 @pytest.fixture
 def api():
     client = MassiveAPI(api_key="unit-test-secret")

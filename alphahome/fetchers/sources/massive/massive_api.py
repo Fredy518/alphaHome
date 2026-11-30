@@ -112,7 +112,7 @@ class MassiveAPI:
             allow_redirects=False,
         )
 
-    async def request(self, path, params=None, stop_event=None):
+    async def request(self, path, params=None, stop_event=None, *, allow_delayed=False):
         url = self._safe_url(path)
         key = self._api_key or get_massive_key()
         params = dict(params or {})
@@ -155,8 +155,9 @@ class MassiveAPI:
                 payload = response.json()
             except ValueError:
                 raise MassiveAPIError("Massive 未返回有效 JSON") from None
-            if not isinstance(payload, dict) or payload.get("status") != "OK":
-                raise MassiveAPIError("Massive 响应状态不是 OK，拒绝保存")
+            allowed = {"OK", "DELAYED"} if allow_delayed else {"OK"}
+            if not isinstance(payload, dict) or payload.get("status") not in allowed:
+                raise MassiveAPIError("Massive 返回非可用数据状态，拒绝保存")
             rows = payload.get("results")
             if rows is None and payload.get("resultsCount") == 0:
                 rows = payload["results"] = []

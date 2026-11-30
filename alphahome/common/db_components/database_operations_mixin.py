@@ -558,6 +558,11 @@ class DatabaseOperationsMixin:
             )
             return 0
 
+        received_versions = df.attrs.get('received_source_versions')
+        if received_versions is not None:
+            # COPY needs the values, while the archive is written once in the
+            # same transaction. Do not deep-copy it for every column/chunk.
+            df = pd.DataFrame(df, copy=False)
         df_columns = list(df.columns)
 
         # 检查时间戳列是否存在于DataFrame中
@@ -683,6 +688,7 @@ class DatabaseOperationsMixin:
                         temp_table=temp_table, columns=df_columns,
                         primary_keys=conflict_columns,
                         timestamp_column=timestamp_column,
+                        received_versions=received_versions,
                     )
 
                     # 3. 从临时表插入/更新到目标表

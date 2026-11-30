@@ -434,8 +434,36 @@ class PITIncomeQuarterlyManager(PITTableManager):
             ),
         ])
         field_list = ', '.join(select_parts)
+        params = [start_date, end_date]
+        code_filter = ''
+        if ts_code:
+            code_filter = ' AND ts_code = %s'
+            params.append(ts_code)
         base_sql = f"""
-        WITH ranked AS (
+        WITH target_events AS (
+            SELECT * FROM {PITConfig.TUSHARE_SCHEMA}.fina_income
+            WHERE {public_date_sql()} >= %s AND {public_date_sql()} <= %s
+              AND ts_code IS NOT NULL AND end_date IS NOT NULL
+              AND (report_type = 1 OR report_type IS NULL)
+              {code_filter}
+        ), required_previous AS (
+            -- Late revisions may refer to reporting periods older than the
+            -- announcement lookback. Fetch their exact prior quarter, while
+            -- keeping each event's public-date guard during quarterization.
+            SELECT ts_code, (date_trunc('quarter', end_date)::date - 1) AS end_date,
+                   MAX({public_date_sql()}) AS available_through
+            FROM target_events
+            WHERE EXTRACT(MONTH FROM end_date) IN (6, 9, 12)
+            GROUP BY ts_code, date_trunc('quarter', end_date)::date - 1
+        ), source_events AS (
+            SELECT * FROM target_events
+            UNION
+            SELECT source.* FROM {PITConfig.TUSHARE_SCHEMA}.fina_income source
+            JOIN required_previous previous
+              ON previous.ts_code = source.ts_code AND previous.end_date = source.end_date
+            WHERE {public_date_sql('source')} <= previous.available_through
+              AND (source.report_type = 1 OR source.report_type IS NULL)
+        ), ranked AS (
             SELECT source.*,
                    md5(row_to_json(source)::text) AS source_payload_hash,
                    COUNT(*) OVER (
@@ -466,16 +494,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
                        ORDER BY update_time DESC NULLS LAST,
                                 md5(row_to_json(source)::text) DESC
                    ) AS report_source_rank
-            FROM {PITConfig.TUSHARE_SCHEMA}.fina_income source
-            WHERE {public_date_sql()} >= %s AND {public_date_sql()} <= %s
-              AND ts_code IS NOT NULL AND end_date IS NOT NULL
-              AND (report_type = 1 OR report_type IS NULL)
-        """
-        params = [start_date, end_date]
-        if ts_code:
-            base_sql += " AND ts_code = %s"
-            params.append(ts_code)
-        base_sql += f"""
+            FROM source_events source
         )
         SELECT {field_list}
         FROM ranked

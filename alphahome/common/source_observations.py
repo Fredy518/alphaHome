@@ -1,4 +1,5 @@
 """New system observations; never retroactive public-release certification."""
+import json
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS tushare.financial_source_observation (
@@ -31,7 +32,8 @@ def _payload_sql(alias, columns):
 
 
 async def record_financial_observations(connection, *, target, resolved_table, temp_table,
-                                      columns, primary_keys, timestamp_column):
+                                      columns, primary_keys, timestamp_column,
+                                      received_versions=None):
     """Archive changed source values in the SAME transaction as their upsert.
 
     Initial retained values are seen now, not assigned an earlier receipt. An
@@ -63,3 +65,16 @@ async def record_financial_observations(connection, *, target, resolved_table, t
         SELECT $1,business_key,current_setting('TimeZone'),md5(payload::text),payload,role FROM observations
     """
     await connection.execute(sql, resolved_table)
+    if received_versions:
+        records = []
+        for payload in received_versions:
+            if not all(key in payload and payload[key] is not None for key in primary_keys):
+                raise ValueError('source_observation_received_key_required')
+            records.append({'business_key': {key: payload[key] for key in primary_keys}, 'payload': payload})
+        await connection.execute("""
+            INSERT INTO tushare.financial_source_observation
+                (source_table,business_key,writer_timezone,payload_hash,payload,observation_role)
+            SELECT $1,item->'business_key',current_setting('TimeZone'),
+                   md5((item->'payload')::text),item->'payload','incoming_received'
+            FROM jsonb_array_elements($2::jsonb) AS item
+        """, resolved_table, json.dumps(records, ensure_ascii=False, allow_nan=False))

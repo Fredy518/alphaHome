@@ -2,13 +2,10 @@
 # -*- coding: utf-8 -*-
 
 """
-开盘啦题材成分 (kpl_concept_cons) 全量更新任务
-获取开盘啦概念题材的成分股数据，每次执行时替换数据库中的旧数据。
-此任务支持全量和增量更新模式。
-
-{{ AURA-X: [Optimize] - 参考 dcmember 模式优化开盘啦题材成分任务. Source: tushare.pro/document/2?doc_id=351 }}
-{{ AURA-X: [Note] - 支持全量和增量更新模式 }}
-{{ AURA-X: [Algorithm] - 数据分组算法：按 [ts_code, con_code] 分组，计算 in_date/out_date }}
+开盘啦题材成分 (kpl_concept_cons) 月末快照。
+支持全量、智能和手动更新，以标准日历中每个完整月份的最后交易日取数。
+通过业务键 UPSERT 保留各月快照，不将周末日历月末冒充交易日期。
+接口说明：tushare.pro/document/2?doc_id=351
 """
 
 import logging
@@ -21,6 +18,7 @@ import pandas as pd
 from ...sources.tushare.tushare_task import TushareTask
 from ....common.task_system.task_decorator import task_register
 from ....common.constants import UpdateTypes
+from .month_end_batches import month_end_batches
 
 # logger 由 Task 基类提供
 # logger = logging.getLogger(__name__)
@@ -118,12 +116,7 @@ class TushareStockKplMemberTask(TushareTask):
                 return []
 
             # 生成指定日期范围内的所有月末交易日
-            months = pd.date_range(start=start_date, end=end_date, freq='ME')
-
-            batch_list = []
-            for month_end in months:
-                trade_date = month_end.strftime('%Y%m%d')
-                batch_list.append({"trade_date": trade_date})
+            batch_list = await month_end_batches(start_date, end_date, self.db)
 
             self.logger.info(f"任务 {self.name}: 手动增量模式，从 {start_date.strftime('%Y-%m-%d')} 到 {end_date.strftime('%Y-%m-%d')}，生成 {len(batch_list)} 个批次")
             return batch_list
@@ -134,13 +127,7 @@ class TushareStockKplMemberTask(TushareTask):
             end_date = pd.to_datetime(kwargs.get("end_date") or pd.Timestamp.now())
 
             # 生成月份列表
-            months = pd.date_range(start=start_date, end=end_date, freq='ME')
-
-            batch_list = []
-            for month_end in months:
-                # 获取该月的月末交易日（简化处理，直接使用月末日期）
-                trade_date = month_end.strftime('%Y%m%d')
-                batch_list.append({"trade_date": trade_date})
+            batch_list = await month_end_batches(start_date, end_date, self.db)
 
             self.logger.info(f"任务 {self.name}: 全量更新模式，生成 {len(batch_list)} 个月的批次")
             return batch_list
@@ -161,12 +148,7 @@ class TushareStockKplMemberTask(TushareTask):
             end_date = pd.to_datetime(kwargs.get("end_date") or pd.Timestamp.now())
 
             # 生成从start_date到end_date的所有月末交易日
-            months = pd.date_range(start=start_date, end=end_date, freq='ME')
-
-            batch_list = []
-            for month_end in months:
-                trade_date = month_end.strftime('%Y%m%d')
-                batch_list.append({"trade_date": trade_date})
+            batch_list = await month_end_batches(start_date, end_date, self.db)
 
             if not batch_list:
                 self._smart_skip_reason = (

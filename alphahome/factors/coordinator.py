@@ -24,7 +24,7 @@ from .date_policy import FACTOR_TIMEZONE, FactorDatePolicy, coerce_date
 from .governance import FactorGovernanceStore, MIGRATION_HINT, json_ready
 from .persistence import FactorSnapshotWriter
 from .repository import FactorRepository
-from .source_boundary import WATERMARK_CONTRACT, SNAPSHOT_XMIN_KEY, consumed_watermarks
+from .source_boundary import WATERMARK_CONTRACT, SNAPSHOT_XMIN_KEY, consumed_watermarks, full_replay_watermarks
 
 
 @dataclass
@@ -369,7 +369,10 @@ class FactorCoordinator:
             # Legacy successful runs did not certify consumption. Revalidate
             # the declared smart window, subject to the existing manual-size gate.
             return FactorDatePolicy.fridays(start, effective_end)
-        dirty_start = self.repository.dirty_start_date(contract, previous_for_task)
+        # Include retained history as well as a requested earlier start.
+        # P changes older than both G lookbacks cannot affect a G snapshot.
+        first_g = min(first_existing or start, start) if contract.task_name == "factor_g" else None
+        dirty_start = self.repository.dirty_start_date(contract, previous_for_task, first_g_date=first_g)
         dirty: List[date] = []
         if dirty_start:
             dirty = FactorDatePolicy.fridays(max(dirty_start, start), effective_end)
@@ -596,9 +599,10 @@ class FactorCoordinator:
         )
         certified = {}
         current_cutoff = self.date_policy.automatic_cutoff(started)
+        first_required_friday = self.date_policy.fridays(current_cutoff - timedelta(days=730), current_cutoff)[0]
         complete_scope = plan.effective_cutoff_date == current_cutoff and (
             (plan.mode in {"smart", "full"} and not requested_start) or
-            (requested_start and coerce_date(requested_start) <= current_cutoff - timedelta(days=730))
+            (requested_start and coerce_date(requested_start) <= first_required_friday)
         )
         if complete_scope:
             for task_plan in plan.task_plans:
@@ -608,7 +612,9 @@ class FactorCoordinator:
                 committed_dates = self.governance.current_dates_for_run(run_id, task_plan.task_name)
                 if set(task_plan.dates) != committed_dates:
                     continue
-                watermarks = consumed_watermarks(task_result, task_plan.source_watermarks, task_plan.source_xmin)
+                watermarks = full_replay_watermarks(task_result, task_plan.dates, current_cutoff)
+                if not watermarks:
+                    watermarks = consumed_watermarks(task_result, task_plan.source_watermarks, task_plan.source_xmin)
                 if watermarks:
                     certified[task_plan.task_name] = watermarks
         result.details["watermark_contract"] = WATERMARK_CONTRACT

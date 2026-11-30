@@ -35,6 +35,9 @@ class MassiveStockUsDailyTask(MassiveTask):
             f"/v2/aggs/grouped/locale/us/market/stocks/{day}",
             {"adjusted": "false", "include_otc": "false"},
             stop_event,
+            # Grouped bars can carry the subscription delay label after day-end.
+            # Only completed NY sessions qualify; all snapshot checks still apply.
+            allow_delayed=pd.Timestamp(day).date() <= self.latest_complete_session(),
         )
         if payload.get("adjusted") is not False or payload.get("next_url"):
             raise MassiveAPIError("全市场日线必须是完整的未复权响应")

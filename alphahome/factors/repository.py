@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from .base import FactorTaskContract
 from .date_policy import FactorDatePolicy
-from .source_boundary import SNAPSHOT_XMIN_KEY, STOCK_MASTER_PROJECTION, STOCK_MASTER_PROJECTION_SQL
+from .source_boundary import SNAPSHOT_XMIN_KEY, STOCK_MASTER_PROJECTION, STOCK_MASTER_PROJECTION_SQL, first_relevant_p_input
 
 
 _RELATION_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
@@ -228,6 +228,7 @@ class FactorRepository:
         self,
         contract: FactorTaskContract,
         previous_watermarks: Mapping[str, Any],
+        *, first_g_date: Optional[date] = None,
     ) -> Optional[date]:
         candidates: List[date] = []
         checkpoint = previous_watermarks.get(SNAPSHOT_XMIN_KEY)
@@ -252,19 +253,22 @@ class FactorRepository:
                 continue
             relation = self._relation(source)
             update_key = _SOURCE_UPDATE_KEYS.get(source, "updated_at")
+            oldest = first_relevant_p_input(contract, first_g_date) if source == "factors.p_factor" else None
+            boundary = f" AND {key} >= %s" if oldest is not None else ""
+            boundary_args = (oldest,) if oldest is not None else ()
             try:
                 if not self.relation_exists(source):
                     raise FactorSourceQueryError(source, "missing_relation")
                 if checkpoint is None:
                     value = self.db.fetch_val_sync(
-                        f"SELECT MIN({key}) FROM {relation} WHERE {update_key} > %s", (previous,),
+                        f"SELECT MIN({key}) FROM {relation} WHERE {update_key} > %s{boundary}", (previous, *boundary_args),
                     )
                 else:
                     with query_timeout(self.db):
                         value = self.db.fetch_val_sync(
-                            f"SELECT MIN({key}) FROM {relation} WHERE {update_key} > %s "
-                            "OR age(xmin) <= age(%s::text::xid)",
-                            (previous, str(checkpoint % (2**32))),
+                            f"SELECT MIN({key}) FROM {relation} WHERE ({update_key} > %s "
+                            f"OR age(xmin) <= age(%s::text::xid)){boundary}",
+                            (previous, str(checkpoint % (2**32)), *boundary_args),
                         )
             except FactorSourceQueryError:
                 raise

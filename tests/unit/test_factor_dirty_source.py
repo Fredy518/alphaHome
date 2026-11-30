@@ -39,6 +39,18 @@ def contract():
     return replace(FactorCoordinator.contracts()["factor_p"], source_tables=(SOURCE,))
 
 
+def test_g_history_lower_bound_is_inclusive_and_general_scans_remain_unbounded():
+    db = DirtyDB(value=date(2018, 5, 2))
+    repo = FactorRepository(db)
+    g = FactorCoordinator.contracts()["factor_g"]
+    marks = {"factors.p_factor": WATERMARK}
+    assert repo.dirty_start_date(g, marks, first_g_date=date(2020,5,1)) == date(2018,5,2)
+    assert db.queries[-1][1] == (WATERMARK, date(2018,5,2))
+    assert "calc_date >= %s" in db.queries[-1][0]
+    repo.dirty_start_date(g, marks)
+    assert db.queries[-1][1] == (WATERMARK,) and "calc_date >= %s" not in db.queries[-1][0]
+
+
 @pytest.mark.parametrize("error_type", [TimeoutError, PermissionError, UndefinedColumn])
 def test_dirty_query_errors_propagate_with_safe_source_identity(contract, error_type):
     db = DirtyDB(error=error_type("test-sensitive-driver-details"))

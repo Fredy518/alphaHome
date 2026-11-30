@@ -132,7 +132,16 @@ class TushareStockDividendTask(TushareTask):
         (lambda df: df['cash_div'].isna() | df['cash_div_tax'].isna() | (df['cash_div'] >= df['cash_div_tax']), "税前现金分红不得低于税后现金分红"),
         (lambda df: df['div_proc'].isna() | df['div_proc'].isin(['预案', '股东大会通过', '实施']), "分红进度必须有效或为空"),
         # 逻辑日期检查 (允许某些日期为空)
-        (lambda df: (df['ex_date'] >= df['record_date']) | df['record_date'].isnull(), "除息日不得早于登记日或登记日为空"),
+        # B shares settle after the last trading day: their registration date
+        # can follow the ex-date. 招港B uses 201872.SZ, outside 200xxx.
+        # Keep the A-share order check for other codes.
+        (lambda df: df['record_date'].isnull() | (
+            df['ts_code'].str.match(r'^((200\d{3}|201872)\.SZ|900\d{3}\.SH)$', na=False)
+            & (df['ex_date'] <= df['record_date'])
+        ) | (
+            ~df['ts_code'].str.match(r'^((200\d{3}|201872)\.SZ|900\d{3}\.SH)$', na=False)
+            & (df['ex_date'] >= df['record_date'])
+        ), "除息日与登记日应符合A/B股日期顺序"),
         (lambda df: (df['pay_date'] >= df['ex_date']) | df['pay_date'].isnull(), "派息日不得早于除息日或为空"),
     ]
 

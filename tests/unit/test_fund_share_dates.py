@@ -96,6 +96,32 @@ def test_delayed_reference_does_not_accept_unverified_latest_date():
         reconcile(source, official)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminated", [True, False])
+async def test_only_terminated_fund_can_omit_unreported_trailing_size(monkeypatch, terminated):
+    task = object.__new__(task_module.TushareFundShareTask)
+    task.logger = Mock()
+    task.db = AsyncMock()
+    task.db.fetch.return_value = ([{"ts_code": "159205.SZ", "due_date": pd.Timestamp("20260914")}]
+                                  if terminated else [])
+    source = frame([("159205.SZ", "20260915", 1), ("159205.SZ", "20260916", 1),
+                    ("159999.SZ", "20260916", 2)])
+    official = ref.normalize_share_rows(source.iloc[[0, 2]])
+    monkeypatch.setattr(task_module.TushareTask, "fetch_batch", AsyncMock(return_value=source))
+    monkeypatch.setattr(task_module, "get_last_trade_day", AsyncMock(return_value="20260914"))
+    monkeypatch.setattr(task_module, "get_next_trade_day", AsyncMock(return_value="20260917"))
+    monkeypatch.setattr(task_module, "get_trade_cal", AsyncMock(return_value=pd.DataFrame(
+        {"cal_date": DAYS, "is_open": 1})))
+    monkeypatch.setattr(task_module, "load_szse_reference", Mock(return_value=official))
+    params = {"start_date": "20260915", "end_date": "20260916"}
+    if terminated:
+        result = await task.fetch_batch(params)
+        assert list(zip(result.ts_code, result.trade_date)) == list(zip(official.ts_code, official.trade_date))
+    else:
+        with pytest.raises(ValueError, match="reference_gap"):
+            await task.fetch_batch(params)
+
+
 def test_missing_reference_fails_closed():
     with pytest.raises(ValueError, match='reference_missing'):
         reconcile(frame([('159205.SZ', '20260915', 1)]), frame([]))

@@ -15,7 +15,7 @@ from alphahome.common.db_session import readonly_snapshot
 from .base import FactorTaskContract
 from .date_policy import FactorDatePolicy, coerce_date
 from .governance import DDL_PATH, FactorGovernanceStore, MIGRATION_HINT, stable_config_hash
-from .source_boundary import WATERMARK_CONTRACT, SNAPSHOT_XMIN_KEY
+from .source_boundary import WATERMARK_CONTRACT, SNAPSHOT_XMIN_KEY, first_relevant_p_input
 from .repository import _SOURCE_TIME_KEYS, _SOURCE_UPDATE_KEYS
 
 
@@ -183,7 +183,7 @@ class FactorAuditService:
             )
             last_execution = await self._last_execution(task_name)
             last_audit = await self._last_audit(task_name)
-            consumption = await self._source_consumption(contract) if dependency_status == "ready" else {"status": "unverified"}
+            consumption = await self._source_consumption(contract, first_g_date=first_date) if dependency_status == "ready" else {"status": "unverified"}
             status = "healthy"
             if stats.get("nonstandard_date_count"):
                 status = "nonstandard_dates"
@@ -379,7 +379,7 @@ class FactorAuditService:
                 return "blocked", details
         return "ready", details
 
-    async def _source_consumption(self, contract):
+    async def _source_consumption(self, contract, *, first_g_date=None):
         from .source_boundary import STOCK_MASTER_PROJECTION, STOCK_MASTER_PROJECTION_SQL
         if contract.task_name == "factor_p" and "tushare.stock_basic" not in contract.source_tables:
             return {"status": "unverified", "reason": "stock_master_not_in_consumption_contract"}
@@ -402,6 +402,7 @@ class FactorAuditService:
         if not isinstance(xmin, int) or not 0 <= xmax - xmin < 2**31:
             return {"status": "unverified", "reason": "invalid_or_expired_cursor"}
         changed = []
+        oldest = first_relevant_p_input(contract, first_g_date)
         for source in contract.source_tables:
             if source == "tushare.stock_basic":
                 projection = STOCK_MASTER_PROJECTION + await self.db.fetch_val(STOCK_MASTER_PROJECTION_SQL)
@@ -412,15 +413,19 @@ class FactorAuditService:
             if not key or not _RELATION_RE.fullmatch(source):
                 return {"status": "unverified", "reason": "unsupported_source_contract"}
             update_key = _SOURCE_UPDATE_KEYS.get(source, "updated_at")
+            scoped = source == "factors.p_factor" and oldest is not None
+            boundary = f" AND {key} >= $3" if scoped else ""
             value = await self.db.fetch_val(
-                f"SELECT MIN({key}) FROM {source} WHERE {update_key} > $1 OR age(xmin) <= age($2::text::xid)",
+                f"SELECT MIN({key}) FROM {source} WHERE ({update_key} > $1 OR age(xmin) <= age($2::text::xid)){boundary}",
                 datetime.fromisoformat(watermarks[source]) if isinstance(watermarks.get(source), str) else watermarks.get(source),
                 str(xmin % (2**32)),
+                *((oldest,) if scoped else ()),
             )
             if value is not None:
                 changed.append(source)
         return {"status": "changed" if changed else "current", "changed_sources": changed,
-                "consumed_run_id": str(row["run_id"]), "consumed_at": row["finished_at"]}
+                "consumed_run_id": str(row["run_id"]), "consumed_at": row["finished_at"],
+                **({"earliest_relevant_p_date": str(oldest)} if oldest is not None else {})}
 
     async def _last_execution(self, task_name: str) -> Dict[str, Any]:
         exists = await self.db.fetch_val(

@@ -122,7 +122,9 @@ class TushareStockReportRcTask(TushareTask):
         (lambda df: df['quarter'].notna(), "预测季度不能为空"),
         (lambda df: df['quarter'].str.match(r'^\d{4}Q[1-4]$'), "预测季度格式应为YYYYQ1-YYYYQ4"),
         (lambda df: (df['max_price'] >= df['min_price']) | df['min_price'].isnull() | df['max_price'].isnull(), "最高目标价不得低于最低目标价或为空"),
-        (lambda df: df['roe'].between(-100, 100) | df['roe'].isnull(), "ROE应在-100到100或为空"),
+        # ROE is a ratio to equity, which can be small or negative. It has no
+        # mathematical +/-100% bound; retain finite vendor values unchanged.
+        (lambda df: np.isfinite(df['roe']) | df['roe'].isnull(), "ROE应为有限数值或为空"),
     ]
 
     def process_data(self, data: pd.DataFrame, **kwargs) -> pd.DataFrame:

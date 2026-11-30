@@ -92,6 +92,27 @@ class _CopyHarness(DatabaseOperationsMixin):
 
 
 @pytest.mark.asyncio
+async def test_copy_passes_archive_once_without_copying_or_mutating_caller(monkeypatch):
+    from unittest.mock import AsyncMock
+    from alphahome.common import source_observations
+    class Archive(list):
+        def __deepcopy__(self, memo):
+            raise AssertionError('archive copied during COPY preparation')
+    archive=Archive([{'id':1,'update_flag':'0'},{'id':1,'update_flag':'1'}])
+    data=pd.DataFrame({'id':[1,2,3],'value':[10.,20.,30.]})
+    data.attrs['received_source_versions']=archive
+    record=AsyncMock()
+    monkeypatch.setattr(source_observations,'record_financial_observations',record)
+    connection=_FakeConnection()
+    assert await _CopyHarness(connection).copy_from_dataframe(
+        data,target='target_table',conflict_columns=['id'],timestamp_column='update_time')==3
+    record.assert_awaited_once()
+    assert record.call_args.kwargs['received_versions'] is archive
+    assert data.attrs['received_source_versions'] is archive
+    assert list(data.columns)==['id','value']
+
+
+@pytest.mark.asyncio
 async def test_copy_from_dataframe_chunks_copy_but_merges_once():
     connection = _FakeConnection()
     harness = _CopyHarness(connection)
