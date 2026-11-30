@@ -1,0 +1,26 @@
+{
+  "source_files": {
+    "fund_universe": "research/offfund/r0/data/R0_场外基金统一样本主表_首版.csv",
+    "classification": "research/offfund/r1/data/R1_场外基金分类结果_首版.csv",
+    "cluster_object": "research/offfund/r2/data/R2_场外基金正式聚类对象清单_首版.csv",
+    "r3_summary": "research/offfund/r3/data/R3_场外基金对象稳定性摘要_首版.csv",
+    "r3_representative": "research/offfund/r3/data/R3_场外基金代表清单_首版.csv",
+    "r3_low_confidence": "research/offfund/r3/data/R3_场外基金低置信度对象清单_首版.csv",
+    "r4_detail": "research/offfund/r4/data/R4_场外基金主基金评分明细_首版.csv",
+    "r4_summary": "research/offfund/r4/data/R4_场外基金主基金组摘要_首版.csv",
+    "r4_low_confidence": "research/offfund/r4/data/R4_场外基金低置信度主基金清单_首版.csv",
+    "r5_share_recommendation": "research/offfund/r5/data/R5_场外基金份额推荐清单_首版.csv",
+    "r5_membership": "research/offfund/r5/data/R5_场外基金池层映射表_首版.csv"
+  },
+  "output_files": {
+    "fund_classification_snapshot": "fund_classification_snapshot.csv",
+    "fund_eligibility_snapshot": "fund_eligibility_snapshot.csv",
+    "cluster_object_snapshot": "cluster_object_snapshot.csv",
+    "representative_score_snapshot": "representative_score_snapshot.csv",
+    "master_fund_score_snapshot": "master_fund_score_snapshot.csv",
+    "share_class_recommendation_snapshot": "share_class_recommendation_snapshot.csv",
+    "pool_membership_history": "pool_membership_history.csv",
+    "review_task": "review_task.csv",
+    "manifest": "standard_snapshot_manifest.json"
+  }
+}

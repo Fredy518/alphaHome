@@ -156,6 +156,8 @@ class AllAExpmaMonthlyFeature(_AuditedAtomicFullRefreshFeature):
     """Complete-month EXPMA atoms; no portfolio state or budget fields."""
 
     name = "all_a_index_expma_monthly"
+    # Refresh alongside daily index corrections; the builder admits only complete months.
+    daily_update_cadence = "daily"
     materialized_view_name = "all_a_expma_monthly"
     description = "自建全A完整月K与EXPMA12/120技术原子（月频）"
     category = "index"

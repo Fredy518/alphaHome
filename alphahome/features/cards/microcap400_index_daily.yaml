@@ -1,0 +1,30 @@
+name: microcap400_index_daily
+version: "1.0"
+status: deployed
+sources:
+  - table: rawdata.others_calendar
+    usage: 沪市开市日、调样生效日及其前一交易日
+  - table: rawdata.stock_basic
+    usage: 沪深人民币股票身份及历史上市退市边界
+  - table: rawdata.stock_dailybasic
+    usage: 截至选样日的最近总市值，单位万元
+  - table: rawdata.stock_namechange
+    usage: 当时已生效的历史简称，早期风险警示与退市整理标识
+  - table: rawdata.stock_st
+    usage: 2016-08-09 起选样日的风险警示名单
+  - table: rawdata.stock_daily
+    usage: 收盘价、交易所前收盘参考价与有行情成分数
+outputs:
+  relation: features.microcap400_index_daily
+  series_id: AH_MICROCAP400_MONTHLY_EW_V1
+  grain: 交易日
+  members_view: features.microcap400_index_members
+  base: 1999-12-30 收盘 1000 点
+  reference: 用户提供的 868008.WI 月频规则
+refresh:
+  type: python_table
+  strategy: full
+  daily_update_cadence: daily
+  reason: 每个交易日重放历史并一次发布点位与成分，吸收源数据修订
+pit_safety:
+  limitation: 使用当前版本的历史源数据，早期风险警示以历史简称近似

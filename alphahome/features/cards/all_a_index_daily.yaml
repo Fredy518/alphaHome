@@ -26,6 +26,7 @@ outputs:
   boundary: 自建全收益近似指数，不是官方万得全A复刻，不包含策略状态
 
 refresh:
+  daily_update_cadence: daily
   type: python_table
   strategy: full_atomic
   reason: 指数点位和滞后成分状态具有路径依赖

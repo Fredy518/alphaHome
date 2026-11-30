@@ -1,0 +1,56 @@
+{
+  "schema": "fund_pool_off",
+  "schema_sql": "alphahome/curation/offfund/schema.sql",
+  "manifest_files": {
+    "pipeline": "manifest.json",
+    "snapshot": "snapshots/standard_snapshot_manifest.json",
+    "db_load": "db_load/db_load_manifest.json"
+  },
+  "metadata_tables": {
+    "pipeline_run": "pipeline_run",
+    "snapshot_batch": "snapshot_batch",
+    "snapshot_load_audit": "snapshot_load_audit"
+  },
+  "tables": [
+    {
+      "table": "fund_classification_snapshot",
+      "file": "fund_classification_snapshot.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    },
+    {
+      "table": "fund_eligibility_snapshot",
+      "file": "fund_eligibility_snapshot.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    },
+    {
+      "table": "cluster_object_snapshot",
+      "file": "cluster_object_snapshot.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    },
+    {
+      "table": "representative_score_snapshot",
+      "file": "representative_score_snapshot.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    },
+    {
+      "table": "master_fund_score_snapshot",
+      "file": "master_fund_score_snapshot.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    },
+    {
+      "table": "share_class_recommendation_snapshot",
+      "file": "share_class_recommendation_snapshot.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    },
+    {
+      "table": "pool_membership_history",
+      "file": "pool_membership_history.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    },
+    {
+      "table": "review_task",
+      "file": "review_task.csv",
+      "load_strategy": "delete_insert_by_snapshot"
+    }
+  ]
+}

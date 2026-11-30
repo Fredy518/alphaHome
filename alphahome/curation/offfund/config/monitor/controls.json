@@ -1,0 +1,82 @@
+{
+  "output_files": {
+    "summary": "monitor_summary.json",
+    "alerts": "monitor_alerts.csv",
+    "pool_changes": "pool_membership_changes.csv",
+    "review_template": "review_task_template.csv"
+  },
+  "alert_rules": {
+    "review_task_total_warn": 1000,
+    "high_priority_review_warn": 600,
+    "review_task_delta_warn": 120,
+    "pool_member_change": {
+      "优选池": {
+        "absolute_warn": 20,
+        "ratio_warn": 0.3
+      },
+      "核心配置池": {
+        "absolute_warn": 8,
+        "ratio_warn": 0.4
+      },
+      "卫星增强池": {
+        "absolute_warn": 15,
+        "ratio_warn": 0.35
+      },
+      "现金管理池": {
+        "absolute_warn": 10,
+        "ratio_warn": 0.4
+      },
+      "观察池": {
+        "absolute_warn": 80,
+        "ratio_warn": 0.25
+      }
+    }
+  },
+  "review_decision": {
+    "required_columns": [
+      "snapshot_id",
+      "task_id",
+      "decision_status",
+      "decision_action",
+      "decision_owner",
+      "decision_note",
+      "effective_snapshot_id"
+    ],
+    "allowed_statuses": [
+      "resolved",
+      "deferred",
+      "rejected"
+    ],
+    "allowed_actions": [
+      "keep_current",
+      "use_backup",
+      "manual_override",
+      "recluster",
+      "observe_only",
+      "no_action"
+    ],
+    "export_columns": [
+      "snapshot_id",
+      "task_id",
+      "snapshot_date",
+      "task_type",
+      "task_status",
+      "priority",
+      "source_stage",
+      "object_id",
+      "object_label",
+      "object_family",
+      "object_subgroup",
+      "master_fund_code",
+      "master_fund_name",
+      "confidence_level",
+      "review_reason",
+      "decision_status",
+      "decision_action",
+      "decision_owner",
+      "decision_note",
+      "effective_snapshot_id",
+      "decided_at"
+    ]
+  }
+}

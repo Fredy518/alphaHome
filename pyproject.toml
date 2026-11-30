@@ -28,7 +28,10 @@ dependencies = [
     "matplotlib>=3.9.0",
     "numpy>=1.26.0,<2.4",
     "openpyxl>=3.1.0",
+    "xlrd>=2.0.1",
+    "exchange-calendars>=4.10,<5",
     "pandas>=2.2.0,<3",
+    "scikit-learn>=1.4,<2",
     "python-dotenv>=1.0.0",
     "requests>=2.22.0",
     "tkcalendar>=1.6.0",
@@ -44,6 +47,11 @@ dependencies = [
 where = ["."] # 在根目录查找
 include = ["alphahome", "alphahome.*"]
 # exclude = ["tests*"] # 如果您有测试目录，可以排除
+
+[tool.setuptools.package-data]
+"*" = ["cards/*.yaml"]
+"alphahome.fetchers.sources.wind" = ["*.ps1"]
+"alphahome.curation.offfund" = ["config/**/*.json", "schema.sql"]
 
 # 定义 GUI 启动脚本
 [project.scripts]

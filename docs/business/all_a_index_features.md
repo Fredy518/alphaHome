@@ -7,7 +7,9 @@ AlphaHome 统一维护两个可复用对象：
 | `features.all_a_index_daily` | 指数序列 × 交易日 | 自建全A指数和质量字段，不是官方万得指数 |
 | `features.all_a_expma_monthly` | 指数序列 × 完整月末 | 月K、EXPMA12/120和穿越标志，不含策略状态 |
 
-两者都由 `features/recipes/python/index/` 下的配方注册，出现在 AlphaHome GUI 的“特征更新”页。刷新时先运行 `all_a_index_daily`，再运行 `all_a_index_expma_monthly`。
+两者都由 `features/recipes/python/index/` 下的配方注册，出现在 AlphaHome GUI 的“特征更新”页，并纳入“日常更新”的 Features 阶段，交易日也会刷新。选择月线任务时，协调器会先执行其日线依赖；同一请求中无需重复单独执行日线任务。
+
+两个配方显式声明 `daily_update_cadence = "daily"`。日线更新后，月线重新核对完整月份并计算 EXPMA12/120；当前月份尚未完整时不会发布该月月线。全量原子刷新策略和指数计算口径不变。
 
 日线对象每次先完成计算与质量校验，再在数据库事务内整体替换，避免失败时留下半张表。当前采用全量重建，因为指数点位、停牌证券状态和滞后自由流通股本具有路径依赖。运行摘要写入 `features.mv_refresh_log.details`。
 

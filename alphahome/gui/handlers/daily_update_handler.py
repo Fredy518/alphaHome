@@ -290,6 +290,14 @@ def _format_group_detail(group: Dict[str, Any]) -> str:
                 "- 历史重建与实际维护分别记录，日常事实变化不抹去月度成员",
             ]
         )
+    off_plan = group.get("offfund_plan") or {}
+    if off_plan:
+        lines.extend([
+            "", "场外基金池维护：",
+            f"- 计算截止：{off_plan.get('payload', {}).get('cutoff', '--')}",
+            "- 完整执行样本、分类、聚类、母基金评分与份额优选",
+            "- 主键、日期、记录数核验后整批发布；保留历史快照",
+        ])
     if progress:
         lines[4:4] = [
             (

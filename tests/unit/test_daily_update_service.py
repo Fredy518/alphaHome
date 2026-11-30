@@ -99,6 +99,8 @@ def test_collection_updater_loads_without_scripts_package(monkeypatch, tmp_path)
 
 @pytest.fixture
 def discovered_tasks(monkeypatch):
+    monkeypatch.setattr(service.offfund_maintenance, "preview", lambda *_args, **_kwargs:
+                        {"status": "no_op", "payload": {"cutoff": "2026-09-14"}})
     monkeypatch.setattr(
         service.industry_automation, "preview_library",
         lambda *_args, **_kwargs: {"status": "no_op", "indices": 115},
@@ -178,6 +180,20 @@ def discovered_tasks(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_workday_plan_includes_all_a_daily_and_complete_month_atoms(discovered_tasks, monkeypatch):
+    from alphahome.features.recipes.python.index.all_a_index_daily import AllAIndexDailyFeature
+    from alphahome.features.recipes.python.index.all_a_expma_monthly import AllAExpmaMonthlyFeature
+
+    monkeypatch.setattr(service.FeatureRegistry, "discover", lambda: [
+        AllAIndexDailyFeature, AllAExpmaMonthlyFeature, FullOnlyFeature, MonthlyFeature,
+    ])
+    plan = await service.build_daily_update_plan(CalendarDB(is_open=1), "2026-09-15")
+    features = next(group for group in plan["groups"] if group["key"] == "features")
+    assert set(features["task_names"]) == {"all_a_index_daily", "all_a_index_expma_monthly"}
+    assert set(features["skipped_task_names"]) == {"full_only_python", "market_snapshot_monthly"}
+
+
+@pytest.mark.asyncio
 async def test_workday_plan_skips_low_frequency_tasks(discovered_tasks):
     plan = await service.build_daily_update_plan(CalendarDB(is_open=1), "2026-09-15")
     groups = {group["key"]: group for group in plan["groups"]}
@@ -225,7 +241,7 @@ async def test_weekend_plan_includes_low_frequency_tasks(discovered_tasks):
         for group in plan["groups"]
         if group["key"] not in {"collection", "etf_candidate_monthly"}
     )
-    assert sum(group["run_count"] for group in plan["groups"]) == 14
+    assert sum(group["run_count"] for group in plan["groups"]) == 16
 
 
 @pytest.mark.asyncio
@@ -487,6 +503,7 @@ async def test_workday_failure_crosses_policy_skipped_factor_domain(
             "collection",
             "pit",
             "features",
+            "fund_pool_facts",
             "etf_candidate_monthly",
             "etf_usable_pool",
             "industry_index_library",
@@ -494,9 +511,11 @@ async def test_workday_failure_crosses_policy_skipped_factor_domain(
         ]
     else:
         expected = ["collection", "pit", "features"]
-        assert calls == expected[: expected.index(failed_domain) + 1]
-        for key in ("etf_candidate_monthly", "etf_usable_pool", "fundpos"):
+        independent = [] if failed_domain == "collection" else ["fund_pool_facts", "etf_usable_pool"]
+        assert calls == expected[: expected.index(failed_domain) + 1] + independent
+        for key in ("etf_candidate_monthly", "fundpos"):
             assert groups[key]["status"] == "blocked"
+        assert groups["etf_usable_pool"]["status"] == ("blocked" if failed_domain == "collection" else "success")
         if failed_domain != "features":
             assert groups["features"]["status"] == "blocked"
             assert groups["features"]["blocked_by"] == [groups["pit"]["label"]]

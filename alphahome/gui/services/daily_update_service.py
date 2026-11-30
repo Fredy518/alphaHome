@@ -17,6 +17,7 @@ from ...common.task_system import UnifiedTaskFactory
 from ...curation import etf_candidate_monthly_maintenance as candidate_maintenance
 from ...curation import etf_usable_pool as usable_pool
 from ...curation import etf_usable_pool_monthly as usable_pool_monthly
+from ...curation.offfund import maintenance as offfund_maintenance
 from ...curation.industry_clusters import automation as industry_automation
 from ...features import FeatureRegistry
 from ...factors import tasks as factor_tasks
@@ -391,6 +392,32 @@ async def _build_candidate_monthly_group(
     }
 
 
+async def _build_offfund_group(db_manager: Any, day: date, *, order: int) -> dict:
+    base = {"key": offfund_maintenance.TASK_NAME, "label": "场外基金可投池",
+            "order": order, "task_count": 1, "execution_mode": "分类、聚类、评分与份额优选",
+            "schedule": "基金源数据完成后按最近完整交易日维护",
+            "description": "AlphaHome 内部完整计算，统一截止日，整批校验发布",
+            "depends_on": ["collection"], "manual_only_task_names": [],
+            "skipped_task_names": [], "skip_count": 0, "result": None}
+    try:
+        url = _database_url(db_manager)
+        if not url:
+            raise RuntimeError("数据库连接不可用")
+        preview = await asyncio.to_thread(offfund_maintenance.preview, url, run_date=day)
+        action = {"ready": "完整重算", "monitor_pending": "补跑已入库快照的监控", "no_op": "已维护"}[preview["status"]]
+        due = preview["status"] != "no_op"
+        return {**base, "status": "ready" if due else "skipped_policy",
+                "task_names": [offfund_maintenance.TASK_NAME] if due else [],
+                "run_count": int(due), "offfund_plan": preview,
+                "action": f"数据截止 {preview['payload']['cutoff']}，{action}"}
+    except Exception as exc:
+        if str(exc).startswith("offfund_nav_not_ready:"):
+            return {**base, "status": "ready", "task_names": [offfund_maintenance.TASK_NAME],
+                    "run_count": 1, "action": "等待基金净值采集完成后重新核验并计算"}
+        return {**base, "status": "blocked", "task_names": [], "run_count": 0,
+                "action": f"场外基金池维护阻断：{exc}"}
+
+
 async def _build_usable_pool_group(
     db_manager: Any, day: date, *, order: int
 ) -> Dict[str, Any]:
@@ -402,7 +429,7 @@ async def _build_usable_pool_group(
         "execution_mode": "产品门槛 + 同类优选",
         "schedule": "每日上游完成后重算",
         "description": "全候选参与筛选；每暴露一主一同指数备份，分类疑点单列",
-        "depends_on": ["features", "etf_candidate_monthly"],
+        "depends_on": ["fund_pool_facts"],
         "manual_only_task_names": [],
         "skipped_task_names": [],
         "skip_count": 0,
@@ -448,7 +475,7 @@ async def _build_usable_pool_monthly_group(
         "execution_mode": "完整月份增量维护",
         "schedule": "月末后首个交易日披露窗口结束后",
         "description": "历史事实独立计算，保留真实生成时间；月内成员稳定",
-        "depends_on": ["features"],
+        "depends_on": ["fund_pool_facts"],
         "manual_only_task_names": [],
         "skipped_task_names": [],
         "skip_count": 0,
@@ -596,9 +623,18 @@ async def build_daily_update_plan(
         ),
     ]
 
-    groups.append(await _build_candidate_monthly_group(db_manager, day, order=5))
+    groups.append({"key": "fund_pool_facts", "label": "基金产品事实",
+                   "order": 5, "status": "ready", "task_count": 2, "run_count": 2,
+                   "task_names": ["etf_product_facts_current", "lof_product_facts_current"],
+                   "execution_mode": "基金专用刷新", "schedule": "基金采集后每日运行",
+                   "description": "只依赖基金源数据，独立于股票财务与因子任务",
+                   "depends_on": ["collection"], "manual_only_task_names": [],
+                   "skipped_task_names": [], "skip_count": 0, "result": None,
+                   "action": "刷新 ETF/LOF 规模、成交与净值事实"})
+    groups.append(await _build_candidate_monthly_group(db_manager, day, order=6))
     groups.append(await _build_usable_pool_group(db_manager, day, order=6))
     groups.append(await _build_usable_pool_monthly_group(db_manager, day, order=7))
+    groups.append(await _build_offfund_group(db_manager, day, order=8))
     groups.append(await _build_industry_group(db_manager, day, order=8, library=True))
     groups.append(await _build_industry_group(db_manager, day, order=9, library=False))
 
@@ -636,6 +672,9 @@ async def build_daily_update_plan(
                 "result": None,
             }
         )
+
+    for position, group in enumerate(groups, start=1):
+        group["order"] = position
 
     policy_payload = {
         "as_of_date": day.isoformat(),
@@ -852,6 +891,8 @@ async def _execute_group(
         return await _run_factors(db_manager, names, stop_event, day)
     if group["key"] == "features":
         return await _run_features(names, stop_event, day)
+    if group["key"] == "fund_pool_facts":
+        return await _run_features(names, stop_event, day)
     if group["key"] == "etf_candidate_monthly":
         return await _run_candidate_monthly(db_manager, stop_event, day)
     if group["key"] == "etf_usable_pool":
@@ -872,6 +913,14 @@ async def _execute_group(
         return await asyncio.to_thread(
             usable_pool_monthly.refresh_monthly, database_url, run_date=day
         )
+    if group["key"] == offfund_maintenance.TASK_NAME:
+        if stop_event.is_set():
+            return {"status": "cancelled"}
+        url = _database_url(db_manager)
+        if not url:
+            raise RuntimeError("AlphaHome 数据库连接不可用")
+        return await asyncio.to_thread(offfund_maintenance.refresh, url, run_date=day,
+                                       stop_requested=stop_event.is_set)
     if group["key"] == "fundpos":
         return await _run_fundpos(names, day)
     if group["key"] in {industry_automation.LIBRARY_TASK, industry_automation.CLUSTER_TASK}:

@@ -1,0 +1,30 @@
+name: microcap400_daily_ew
+version: "1.0"
+status: deployed
+sources:
+  - table: rawdata.others_calendar
+    usage: 沪市开市日及相邻交易日
+  - table: rawdata.stock_basic
+    usage: 沪深人民币股票及历史上市退市边界
+  - table: rawdata.stock_dailybasic
+    usage: 形成日总市值，停牌可用截至形成日的最近记录
+  - table: rawdata.stock_namechange
+    usage: 形成日有效的历史简称
+  - table: rawdata.stock_st
+    usage: 2016-08-09 起逐日风险警示名单
+  - table: rawdata.stock_daily
+    usage: 按收盘价与交易所前收盘参考价计价
+outputs:
+  relation: features.microcap400_daily_ew
+  series_id: AH_MICROCAP400_DAILY_EW_V1
+  grain: 交易日
+  members_view: features.microcap400_daily_ew_members
+  base: 1999-12-30 收盘 1000 点
+  formation: 上一交易日收盘按总市值选取最小的 400 只，下一交易日各占 0.25%
+refresh:
+  type: python_table
+  strategy: full
+  daily_update_cadence: daily
+  reason: 按已核验源数据重放日线和每日成分
+pit_safety:
+  limitation: 使用当前版本的历史源数据，早期风险警示以历史简称近似

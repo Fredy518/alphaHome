@@ -20,7 +20,7 @@ import psycopg2
 from psycopg2.extras import Json, RealDictCursor, execute_values
 
 from .deepseek_candidate_client import sha256_json
-from .etf_candidate_master import lock_candidate_master
+from .etf_candidate_master import lock_candidate_master, CANDIDATE_WRITE_LOCK_NAME
 from .exchange_fund_sources import (
     LOF_UNIVERSE_SQL,
     LOF_MAX_AUM_AGE_DAYS,
@@ -722,9 +722,18 @@ def execute_monthly_plan(
     expected_plan_hash: str,
     progress: Callable[[dict], None] | None = None,
 ) -> dict:
+    session_locked = False
     try:
         if expected_plan_hash != plan.plan_hash or not plan.payload["executable"]:
             raise MonthlyPoolError("monthly plan hash/guards failed")
+        # Acquire the candidate writer lock before the repeatable-read snapshot.
+        # A session lock survives this transaction boundary; waiting inside the
+        # repeatable-read transaction would retain a pre-lock source snapshot.
+        with connection.cursor() as q:
+            q.execute("SET LOCAL lock_timeout='5s'")
+            q.execute("SELECT pg_advisory_lock(hashtext(%s))", (CANDIDATE_WRITE_LOCK_NAME,))
+        session_locked = True
+        connection.rollback()
         with connection.cursor() as q:
             # Revalidate and publish one MVCC snapshot. Source collectors can
             # commit while this bounded historical computation is running.
@@ -733,7 +742,6 @@ def execute_monthly_plan(
             q.execute("SET LOCAL statement_timeout='60s'")
         if schema_plan(connection)["missing_objects"]:
             raise MonthlyPoolError("monthly migration_required")
-        lock_candidate_master(connection)
         with connection.cursor() as q:
             q.execute(
                 "SELECT pg_advisory_xact_lock(hashtext('alphahome_etf_usable_pool_monthly_v1'))"
@@ -880,6 +888,11 @@ def execute_monthly_plan(
     except Exception:
         connection.rollback()
         raise
+    finally:
+        if session_locked:
+            with connection.cursor() as q:
+                q.execute("SELECT pg_advisory_unlock(hashtext(%s))", (CANDIDATE_WRITE_LOCK_NAME,))
+            connection.rollback()
 
 
 def preview_monthly(database_url: str, *, run_date: date) -> dict:
@@ -906,7 +919,9 @@ def preview_monthly(database_url: str, *, run_date: date) -> dict:
                 "through_month": end.isoformat(),
                 "missing_months": [],
             }
-        if any(m < end for m in missing):
+        # An existing contiguous baseline can recover missed maintenance months.
+        # Holes inside that baseline still require an explicit repair.
+        if not existing or any(m <= max(existing) for m in missing):
             return {
                 "status": "backfill_required",
                 "missing_months": [m.isoformat() for m in missing],
@@ -920,7 +935,7 @@ def preview_monthly(database_url: str, *, run_date: date) -> dict:
             }
         return {
             "status": "ready",
-            "missing_months": [end.isoformat()],
+            "missing_months": [m.isoformat() for m in missing],
             "through_month": end.isoformat(),
         }
     finally:
@@ -937,13 +952,24 @@ def refresh_monthly(database_url: str, *, run_date: date) -> dict:
         )
     connection = psycopg2.connect(database_url)
     try:
-        plan = build_monthly_plan(
-            connection,
-            start_month=date.fromisoformat(preview["missing_months"][0]),
-            as_of=run_date,
-            record_kind="OBSERVED",
-        )
-        connection.rollback()
-        return execute_monthly_plan(connection, plan, expected_plan_hash=plan.plan_hash)
+        results = []
+        for value in preview["missing_months"]:
+            month = date.fromisoformat(value)
+            dates = schedule(month, _sessions(connection, month, month))
+            kind = (
+                "HISTORICAL_RECONSTRUCTION"
+                if datetime.fromisoformat(dates["effective_to"]) <= datetime.now(TZ)
+                else "OBSERVED"
+            )
+            plan = build_monthly_plan(
+                connection, start_month=month, end_month=month,
+                as_of=run_date, record_kind=kind,
+            )
+            connection.rollback()
+            results.append(execute_monthly_plan(
+                connection, plan, expected_plan_hash=plan.plan_hash
+            ))
+        return {"status": "success", "results": results,
+                "through_month": preview["through_month"]}
     finally:
         connection.close()

@@ -303,7 +303,7 @@ async def test_gui_monthly_due_and_skipped_preview(monkeypatch):
             SimpleNamespace(), date(2026, 10, 9), order=7
         )
         assert group["status"] == expected
-        assert group["depends_on"] == ["features"]
+        assert group["depends_on"] == ["fund_pool_facts"]
 
 
 @pytest.mark.asyncio

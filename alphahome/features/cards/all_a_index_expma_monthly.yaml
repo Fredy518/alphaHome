@@ -24,6 +24,7 @@ outputs:
   boundary: 只保存完整月技术原子，不保存预热资格、红绿灯状态或ETF预算
 
 refresh:
+  daily_update_cadence: daily
   type: python_table
   strategy: full_atomic
   dependency_order: all_a_index_daily first

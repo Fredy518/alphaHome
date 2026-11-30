@@ -344,6 +344,7 @@ class AllAIndexDailyFeature(_AuditedAtomicFullRefreshFeature):
     """Daily self-built all-A total-return index and quality facts."""
 
     name = "all_a_index_daily"
+    daily_update_cadence = "daily"
     materialized_view_name = "all_a_index_daily"
     description = "自建全A自由流通市值加权全收益近似指数（日频）"
     category = "index"
