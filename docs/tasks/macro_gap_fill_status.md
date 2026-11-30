@@ -36,7 +36,7 @@
 | P1 | 中国央行资产负债表 | `akshare_macro_cn_cb_balance` | akshare `macro_china_central_bank_balance` | `macro_cn_cb_balance` | `akshare.macro_cn_cb_balance` | 流动性根源（外汇占款+储备货币） |
 | P1 | 美国非农就业 | `akshare_macro_usa_nonfarm` | akshare `macro_usa_non_farm` | `macro_usa_nonfarm` | `akshare.macro_usa_nonfarm` | 美联储双目标就业侧 |
 | P1 | 美国失业率 | `akshare_macro_usa_unemployment` | akshare `macro_usa_unemployment_rate` | `macro_usa_unemployment` | `akshare.macro_usa_unemployment` | 美联储双目标就业侧（存量比率） |
-| P1 | 美国信用利差 | `fred_macro_credit_spread` | FRED `BAAFF` | `macro_credit_spread` | `fred.macro_credit_spread` | 信用风险先行指标 |
+| P1 | 美国 Baa 企业债减联邦基金利率 | `fred_macro_credit_spread` | FRED `BAAFF` | `macro_credit_spread` | `fred.macro_credit_spread` | 公司债相对隔夜利率的利差 |
 | P1 | 欧央行利率决议 | `akshare_macro_ecb_rate` | akshare `macro_bank_euro_interest_rate` | `macro_ecb_rate` | `akshare.macro_ecb_rate` | 全球流动性第二引擎 |
 | P1 | 日央行利率决议 | `akshare_macro_boj_rate` | akshare `macro_bank_japan_interest_rate` | `macro_boj_rate` | `akshare.macro_boj_rate` | 全球流动性第三引擎（日元套息） |
 | P2 | 大宗商品指数(CCI) | `akshare_macro_cci` | akshare `index_cci_cx` | `macro_cci` | `akshare.macro_cci` | 输入型通胀综合指标 |

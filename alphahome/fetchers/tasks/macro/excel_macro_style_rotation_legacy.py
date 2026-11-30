@@ -5,6 +5,7 @@
 该任务只负责冻结 2011-02 至 2020-12 的旧 Wind/同花顺 Excel 缓存值，
 不把统计期伪装成发布日期。下游若要复现旧策略，应使用
 ``strategy_available_date_proxy``，并把真实官方源放在更高优先级。
+原工作簿和已入库数据保留为历史档案；本实现不再注册到日常采集列表。
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from ....common.constants import UpdateTypes
-from ....common.task_system.task_decorator import task_register
 from ...base.fetcher_task import FetcherTask
 
 WORKBOOK_ENV_VAR = "ALPHAHOME_MACRO_STYLE_ROTATION_WORKBOOK"
@@ -415,8 +415,10 @@ def load_macro_style_rotation_legacy_workbook(
         formula_workbook.close()
 
 
-@task_register()
 class ExcelMacroStyleRotationLegacyTask(FetcherTask):
+    archived = True
+    archived_reason = "Frozen 2011-2020 Excel archive; maintain subsequent indicators with online sources."
+    hide_from_gui = True
     domain = "macro"
     name = "excel_macro_style_rotation_legacy"
     description = "旧宏观风格轮动 40 指标历史快照（2011-02 至 2020-12）"

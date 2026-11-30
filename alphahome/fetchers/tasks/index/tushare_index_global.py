@@ -12,7 +12,8 @@
 权限要求: 需要至少6000积分
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -188,11 +189,32 @@ class TushareIndexGlobalTask(TushareTask):
         self.logger.info(f"任务 {self.name}: 增量更新 {start_date} ~ {end_date}")
 
         batch_list = []
+        latest = {}
+        if kwargs.get("update_type") == UpdateTypes.SMART:
+            rows = await self.db.fetch("SELECT ts_code, max(trade_date) AS last FROM tushare.index_global GROUP BY ts_code")
+            latest = {row["ts_code"]: row["last"] for row in rows}
+        markets = {
+            "XIN9":"Asia/Shanghai", "HSI":"Asia/Hong_Kong", "HKTECH":"Asia/Hong_Kong", "HKAH":"Asia/Hong_Kong",
+            "DJI":"America/New_York", "SPX":"America/New_York", "IXIC":"America/New_York", "RUT":"America/New_York",
+            "FTSE":"Europe/London", "FCHI":"Europe/Paris", "GDAXI":"Europe/Berlin", "CSX5P":"Europe/Berlin",
+            "N225":"Asia/Tokyo", "KS11":"Asia/Seoul", "AS51":"Australia/Sydney", "SENSEX":"Asia/Kolkata",
+            "IBOVESPA":"America/Sao_Paulo", "RTS":"Europe/Moscow", "TWII":"Asia/Taipei",
+            "CKLSE":"Asia/Kuala_Lumpur", "SPTSX":"America/Toronto",
+        }
         for ts_code in self.global_index_codes:
+            local_now = datetime.now(ZoneInfo(markets[ts_code]))
+            # Conservative release buffer after the local regular close. Vendor endpoints may show an intraday bar.
+            last_complete = local_now.date() - timedelta(days=local_now.time() < time(19))
+            last = min(str(end_date), last_complete.strftime("%Y%m%d"))
+            first = start_date
+            if ts_code in latest:
+                first = min(first, (latest[ts_code] - timedelta(days=self.smart_lookback_days)).strftime("%Y%m%d"))
+            if first > last:
+                continue
             batch_list.append({
                 "ts_code": ts_code,
-                "start_date": start_date,
-                "end_date": end_date,
+                "start_date": first,
+                "end_date": last,
             })
 
         self.logger.info(f"生成了 {len(batch_list)} 个批次")

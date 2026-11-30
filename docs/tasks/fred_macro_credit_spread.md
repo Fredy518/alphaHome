@@ -5,13 +5,13 @@
 关联协议：RIPER-5 + Multidimensional + Agent Protocol
 
 # 任务描述
-新增 `fred_macro_credit_spread.py`，通过 FRED `BAAFF` 获取美国 Baa-Aaa 企业债信用利差。信用风险与风险偏好先行指标——流动性紧张最早在信用利差走阔体现。
+通过 FRED 的 BAAFF 获取穆迪 Baa 企业债收益率减有效联邦基金利率，单位为百分点。60 日变化同时受公司债和长短端利率影响。
 
 # 项目概述
 复用 `FredTask` 基类（keyless FRED fredgraph.csv 端点）。单序列任务。与 VIX（股市波动）、SOFR-IORB（融资压力）共同构成多维度风险监测。
 
 # 分析 (由 RESEARCH 模式填充)
-FRED `BAAFF`（Baa 级与 Aaa 级企业债收益率利差，日频，1986 至今，单位 pp）经 fredgraph.csv 端点实测 keyless 可用（HTTP 200，当前 2.36）。
+FRED 用 DBAA 减 EFFR 计算 BAAFF。本地保留既有任务与列名。[FRED 指标定义](https://fred.stlouisfed.org/series/BAAFF)
 
 # 提议的解决方案 (由 INNOVATE 模式填充)
 实现 `FredMacroCreditSpreadTask(FredTask)`：

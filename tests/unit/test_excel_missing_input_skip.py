@@ -90,10 +90,10 @@ async def test_production_missing_macro_workbook_skips_without_retry(
     )
     updater = production.DataCollectionProductionUpdater(max_workers=1, max_retries=2)
     try:
-        result = await updater.execute_task_with_retry("excel_macro_dr007_history")
+        result = await updater.execute_task_with_retry("excel_fixture_missing_workbook")
         assert result["status"] == "expected_skip"
         assert result["attempts"] == 1
-        assert updater.evaluate_batch(["excel_macro_dr007_history"], [result])
+        assert updater.evaluate_batch(["excel_fixture_missing_workbook"], [result])
         task.execute.assert_not_awaited()
     finally:
         updater.executor.shutdown(wait=True)

@@ -5,6 +5,8 @@
 The workbook is a local vendor export.  It is useful for historical research
 when the live Wind/iFinD APIs are unavailable, but it is deliberately labelled
 as cached evidence and is not presented as a live official CFETS feed.
+Archived: retain the loader and existing data, but do not register a collector.
+Ongoing collection is handled by tushare_macro_dr007.
 """
 
 from __future__ import annotations
@@ -22,7 +24,6 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from ....common.constants import UpdateTypes
-from ....common.task_system.task_decorator import task_register
 from ...base.fetcher_task import FetcherTask
 
 
@@ -154,10 +155,12 @@ def load_dr007_workbook_cache(
     )
 
 
-@task_register()
 class ExcelMacroDR007HistoryTask(FetcherTask):
     """Load cached daily DR007 values while retaining explicit provenance."""
 
+    archived = True
+    archived_reason = "Frozen Excel archive; ongoing DR007 collection uses tushare_macro_dr007."
+    hide_from_gui = True
     domain = "macro"
     name = "excel_macro_dr007_history"
     description = "iFinD 工作簿缓存 DR007 历史序列（带文件哈希证据）"

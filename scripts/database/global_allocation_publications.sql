@@ -1,0 +1,10 @@
+BEGIN;
+SET LOCAL lock_timeout='5s';
+CREATE SCHEMA IF NOT EXISTS bundesbank;
+CREATE TABLE bundesbank.federal_benchmark_yields (LIKE wind.global_edb_benchmarks INCLUDING ALL);
+CREATE VIEW rawdata.federal_benchmark_yields AS SELECT * FROM bundesbank.federal_benchmark_yields;
+CREATE TABLE ishares.us_nav_snapshots (LIKE wind.global_edb_benchmarks INCLUDING ALL);
+CREATE VIEW rawdata.us_nav_snapshots AS SELECT * FROM ishares.us_nav_snapshots;
+CREATE TABLE phillyfed.unemployment_vintages (series_id varchar(48) NOT NULL,date date NOT NULL,observation_month date NOT NULL,value double precision NOT NULL,update_time timestamp DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(series_id,date,observation_month));
+CREATE VIEW rawdata.unemployment_vintages AS SELECT * FROM phillyfed.unemployment_vintages;
+COMMIT;

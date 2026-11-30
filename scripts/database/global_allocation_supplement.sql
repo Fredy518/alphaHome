@@ -1,0 +1,11 @@
+BEGIN;
+SET LOCAL lock_timeout='5s';
+CREATE SCHEMA IF NOT EXISTS nyu;
+CREATE SCHEMA IF NOT EXISTS cftc;
+CREATE TABLE wind.global_edb_benchmarks (series_id varchar(48) NOT NULL,date date NOT NULL,value double precision NOT NULL,update_time timestamp DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(series_id,date));
+CREATE VIEW rawdata.global_edb_benchmarks AS SELECT * FROM wind.global_edb_benchmarks;
+CREATE TABLE nyu.us_annual_asset_returns (LIKE wind.global_edb_benchmarks INCLUDING ALL);
+CREATE VIEW rawdata.us_annual_asset_returns AS SELECT * FROM nyu.us_annual_asset_returns;
+CREATE TABLE cftc.global_futures_positions (series_id varchar(48) NOT NULL,date date NOT NULL,market text NOT NULL,trader_group varchar(48) NOT NULL,open_interest bigint NOT NULL,long_contracts bigint NOT NULL,short_contracts bigint NOT NULL,update_time timestamp DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(series_id,date));
+CREATE VIEW rawdata.global_futures_positions AS SELECT * FROM cftc.global_futures_positions;
+COMMIT;

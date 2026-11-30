@@ -1,11 +1,11 @@
 {
   "task_counts": {
     "factor": 2,
-    "fetch": 188,
+    "fetch": 222,
     "pit": 15,
     "processor": 1
   },
-  "feature_count": 43,
+  "feature_count": 46,
   "tasks": [
     {
       "name": "akshare_fund_cf_em",
@@ -248,11 +248,75 @@
       "contract": null
     },
     {
+      "name": "bis_global_policy_rates",
+      "module": "alphahome.fetchers.tasks.macro.allocation_sources",
+      "type": "fetch",
+      "table": "global_policy_rates",
+      "source": "bis",
+      "contract": null
+    },
+    {
+      "name": "bundesbank_federal_benchmark_yields",
+      "module": "alphahome.fetchers.tasks.macro.allocation_publications",
+      "type": "fetch",
+      "table": "federal_benchmark_yields",
+      "source": "bundesbank",
+      "contract": null
+    },
+    {
+      "name": "calendars_global_exchange_sessions",
+      "module": "alphahome.fetchers.tasks.macro.allocation_economic",
+      "type": "fetch",
+      "table": "global_exchange_sessions",
+      "source": "calendars",
+      "contract": null
+    },
+    {
+      "name": "cboe_global_risk_indices",
+      "module": "alphahome.fetchers.tasks.macro.allocation_economic",
+      "type": "fetch",
+      "table": "global_risk_indices",
+      "source": "cboe",
+      "contract": null
+    },
+    {
+      "name": "cfets_fx_swap_curve",
+      "module": "alphahome.fetchers.tasks.macro.allocation_sources",
+      "type": "fetch",
+      "table": "fx_swap_curve",
+      "source": "cfets",
+      "contract": null
+    },
+    {
+      "name": "cftc_global_futures_positions",
+      "module": "alphahome.fetchers.tasks.macro.allocation_history",
+      "type": "fetch",
+      "table": "global_futures_positions",
+      "source": "cftc",
+      "contract": null
+    },
+    {
+      "name": "coinbase_btc_usd_daily",
+      "module": "alphahome.fetchers.tasks.macro.bitcoin_spot_daily",
+      "type": "fetch",
+      "table": "btc_usd_daily",
+      "source": "coinbase",
+      "contract": null
+    },
+    {
       "name": "csindex_index_performance",
       "module": "alphahome.fetchers.tasks.index.csindex_index_performance",
       "type": "fetch",
       "table": "index_performance",
       "source": "csindex",
+      "contract": null
+    },
+    {
+      "name": "ecb_global_fx_reference",
+      "module": "alphahome.fetchers.tasks.macro.allocation_markets",
+      "type": "fetch",
+      "table": "global_fx_reference",
+      "source": "ecb",
       "contract": null
     },
     {
@@ -284,22 +348,6 @@
       "module": "alphahome.fetchers.tasks.fund.excel_fund_analysis_outlook",
       "type": "fetch",
       "table": "fund_analysis_outlook",
-      "source": "excel",
-      "contract": null
-    },
-    {
-      "name": "excel_macro_dr007_history",
-      "module": "alphahome.fetchers.tasks.macro.excel_macro_dr007_history",
-      "type": "fetch",
-      "table": "macro_dr007_history",
-      "source": "excel",
-      "contract": null
-    },
-    {
-      "name": "excel_macro_style_rotation_legacy",
-      "module": "alphahome.fetchers.tasks.macro.excel_macro_style_rotation_legacy",
-      "type": "fetch",
-      "table": "macro_style_rotation_legacy",
       "source": "excel",
       "contract": null
     },
@@ -352,7 +400,10 @@
         "source_tables": [
           "pit.pit_financial_indicators",
           "pit.pit_industry_classification",
-          "tushare.stock_basic"
+          "tushare.stock_basic",
+          "tushare.index_swmember",
+          "tushare.index_cimember",
+          "tinysoft.stock_industry_versioned"
         ],
         "output_table": "factors.p_factor",
         "calc_date_key": "calc_date",
@@ -379,6 +430,30 @@
         "audit_denominator": "latest_eligible_pit_financial_indicator",
         "history_lookback_days": 0
       }
+    },
+    {
+      "name": "fed_macro_h41_wednesday",
+      "module": "alphahome.fetchers.tasks.macro.macro_publication_snapshots",
+      "type": "fetch",
+      "table": "macro_h41_wednesday",
+      "source": "federalreserve",
+      "contract": null
+    },
+    {
+      "name": "fred_global_economic_indicators",
+      "module": "alphahome.fetchers.tasks.macro.allocation_economic",
+      "type": "fetch",
+      "table": "global_economic_indicators",
+      "source": "fred",
+      "contract": null
+    },
+    {
+      "name": "fred_index_nasdaq100_total_return",
+      "module": "alphahome.fetchers.tasks.macro.global_allocation_daily",
+      "type": "fetch",
+      "table": "index_nasdaq100_total_return",
+      "source": "fred",
+      "contract": null
     },
     {
       "name": "fred_macro_credit_spread",
@@ -445,6 +520,30 @@
       "contract": null
     },
     {
+      "name": "fred_macro_us_hy_oas",
+      "module": "alphahome.fetchers.tasks.macro.global_allocation_daily",
+      "type": "fetch",
+      "table": "macro_us_hy_oas",
+      "source": "fred",
+      "contract": null
+    },
+    {
+      "name": "fred_macro_us_ig_oas",
+      "module": "alphahome.fetchers.tasks.macro.global_allocation_daily",
+      "type": "fetch",
+      "table": "macro_us_ig_oas",
+      "source": "fred",
+      "contract": null
+    },
+    {
+      "name": "fred_macro_us_real_yield_10y",
+      "module": "alphahome.fetchers.tasks.macro.global_allocation_daily",
+      "type": "fetch",
+      "table": "macro_us_real_yield_10y",
+      "source": "fred",
+      "contract": null
+    },
+    {
       "name": "fred_macro_us_short_rate",
       "module": "alphahome.fetchers.tasks.macro.fred_macro_us_short_rate",
       "type": "fetch",
@@ -461,11 +560,91 @@
       "contract": null
     },
     {
+      "name": "ishares_allocation_fund_benchmark",
+      "module": "alphahome.fetchers.tasks.macro.allocation_sources",
+      "type": "fetch",
+      "table": "allocation_fund_benchmark",
+      "source": "ishares",
+      "contract": null
+    },
+    {
+      "name": "ishares_global_portfolio_facts",
+      "module": "alphahome.fetchers.tasks.macro.allocation_factsheets",
+      "type": "fetch",
+      "table": "global_portfolio_facts",
+      "source": "ishares",
+      "contract": null
+    },
+    {
+      "name": "ishares_us_nav_snapshots",
+      "module": "alphahome.fetchers.tasks.macro.allocation_publications",
+      "type": "fetch",
+      "table": "us_nav_snapshots",
+      "source": "ishares",
+      "contract": null
+    },
+    {
+      "name": "kenfrench_us_bill_monthly_return",
+      "module": "alphahome.fetchers.tasks.macro.allocation_sources",
+      "type": "fetch",
+      "table": "us_bill_monthly_return",
+      "source": "kenfrench",
+      "contract": null
+    },
+    {
+      "name": "kraken_xbt_usd_daily",
+      "module": "alphahome.fetchers.tasks.macro.bitcoin_spot_daily",
+      "type": "fetch",
+      "table": "xbt_usd_daily",
+      "source": "kraken",
+      "contract": null
+    },
+    {
       "name": "macro_release_calendar",
       "module": "alphahome.fetchers.tasks.macro.macro_release_calendar",
       "type": "fetch",
       "table": "macro_release_calendar",
       "source": "akshare",
+      "contract": null
+    },
+    {
+      "name": "massive_stock_us_basic",
+      "module": "alphahome.fetchers.tasks.stock.massive_stock_us_basic",
+      "type": "fetch",
+      "table": "stock_us_basic",
+      "source": "massive",
+      "contract": null
+    },
+    {
+      "name": "massive_stock_us_daily",
+      "module": "alphahome.fetchers.tasks.stock.massive_stock_us_daily",
+      "type": "fetch",
+      "table": "stock_us_daily",
+      "source": "massive",
+      "contract": null
+    },
+    {
+      "name": "massive_stock_us_split",
+      "module": "alphahome.fetchers.tasks.stock.massive_stock_us_split",
+      "type": "fetch",
+      "table": "stock_us_split",
+      "source": "massive",
+      "contract": null
+    },
+    {
+      "name": "mofjp_jgb_yield_curve",
+      "module": "alphahome.fetchers.tasks.macro.allocation_sources",
+      "type": "fetch",
+      "table": "jgb_yield_curve",
+      "source": "mofjp",
+      "contract": null
+    },
+    {
+      "name": "msci_global_equity_net_return",
+      "module": "alphahome.fetchers.tasks.macro.allocation_markets",
+      "type": "fetch",
+      "table": "global_equity_net_return",
+      "source": "msci",
       "contract": null
     },
     {
@@ -477,11 +656,43 @@
       "contract": null
     },
     {
+      "name": "nyu_us_annual_asset_returns",
+      "module": "alphahome.fetchers.tasks.macro.allocation_history",
+      "type": "fetch",
+      "table": "us_annual_asset_returns",
+      "source": "nyu",
+      "contract": null
+    },
+    {
       "name": "pbc_macro_mlt_loan",
       "module": "alphahome.fetchers.tasks.macro.pbc_macro_mlt_loan",
       "type": "fetch",
       "table": "macro_mlt_loan",
       "source": "pbc",
+      "contract": null
+    },
+    {
+      "name": "phillyfed_employment_release_dates",
+      "module": "alphahome.fetchers.tasks.macro.allocation_sources",
+      "type": "fetch",
+      "table": "employment_release_dates",
+      "source": "phillyfed",
+      "contract": null
+    },
+    {
+      "name": "phillyfed_unemployment_vintages",
+      "module": "alphahome.fetchers.tasks.macro.allocation_publications",
+      "type": "fetch",
+      "table": "unemployment_vintages",
+      "source": "phillyfed",
+      "contract": null
+    },
+    {
+      "name": "phillyfed_us_macro_release_values",
+      "module": "alphahome.fetchers.tasks.macro.allocation_economic",
+      "type": "fetch",
+      "table": "us_macro_release_values",
+      "source": "phillyfed",
       "contract": null
     },
     {
@@ -1775,10 +1986,26 @@
       "contract": null
     },
     {
+      "name": "tushare_macro_dr007",
+      "module": "alphahome.fetchers.tasks.macro.tushare_macro_dr007",
+      "type": "fetch",
+      "table": "macro_dr007",
+      "source": "tushare",
+      "contract": null
+    },
+    {
       "name": "tushare_macro_ecocal",
       "module": "alphahome.fetchers.tasks.macro.tushare_macro_ecocal",
       "type": "fetch",
       "table": "macro_ecocal",
+      "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "tushare_macro_ecocal_snapshots",
+      "module": "alphahome.fetchers.tasks.macro.macro_publication_snapshots",
+      "type": "fetch",
+      "table": "macro_ecocal_snapshots",
       "source": "tushare",
       "contract": null
     },
@@ -2156,6 +2383,54 @@
       "type": "fetch",
       "table": "stock_weekly",
       "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "wind_global_asset_history",
+      "module": "alphahome.fetchers.tasks.macro.allocation_wind",
+      "type": "fetch",
+      "table": "global_asset_history",
+      "source": "wind",
+      "contract": null
+    },
+    {
+      "name": "wind_global_edb_benchmarks",
+      "module": "alphahome.fetchers.tasks.macro.allocation_history",
+      "type": "fetch",
+      "table": "global_edb_benchmarks",
+      "source": "wind",
+      "contract": null
+    },
+    {
+      "name": "wind_macro_global_daily",
+      "module": "alphahome.fetchers.tasks.macro.wind_macro_global_daily",
+      "type": "fetch",
+      "table": "macro_global_daily",
+      "source": "wind",
+      "contract": null
+    },
+    {
+      "name": "yahoo_global_etf_returns",
+      "module": "alphahome.fetchers.tasks.macro.allocation_markets",
+      "type": "fetch",
+      "table": "global_etf_returns",
+      "source": "yahoo",
+      "contract": null
+    },
+    {
+      "name": "yahoo_global_reference_indices",
+      "module": "alphahome.fetchers.tasks.macro.allocation_sources",
+      "type": "fetch",
+      "table": "global_reference_indices",
+      "source": "yahoo",
+      "contract": null
+    },
+    {
+      "name": "yahoo_index_sp500_total_return",
+      "module": "alphahome.fetchers.tasks.macro.global_allocation_daily",
+      "type": "fetch",
+      "table": "index_sp500_total_return",
+      "source": "yahoo",
       "contract": null
     }
   ],
@@ -2732,6 +3007,23 @@
       "primary_keys": []
     },
     {
+      "name": "lof_product_facts_current",
+      "module": "alphahome.features.recipes.mv.fund.lof_product_facts_current",
+      "target": "features.mv_lof_product_facts_current",
+      "sources": [
+        "rawdata.fund_basic",
+        "rawdata.fund_daily",
+        "rawdata.fund_nav",
+        "rawdata.fund_overview_em",
+        "rawdata.others_calendar"
+      ],
+      "strategies": [
+        "full",
+        "concurrent"
+      ],
+      "primary_keys": []
+    },
+    {
       "name": "stock_sma_daily",
       "module": "alphahome.features.recipes.python.stock_sma_daily",
       "target": "features.mv_stock_sma_daily",
@@ -2760,10 +3052,12 @@
         "rawdata.others_calendar"
       ],
       "strategies": [
-        "full",
-        "incremental"
+        "full"
       ],
-      "primary_keys": []
+      "primary_keys": [
+        "series_id",
+        "trade_date"
+      ]
     },
     {
       "name": "all_a_index_expma_monthly",
@@ -2774,10 +3068,50 @@
         "rawdata.others_calendar"
       ],
       "strategies": [
-        "full",
-        "incremental"
+        "full"
       ],
-      "primary_keys": []
+      "primary_keys": [
+        "series_id",
+        "signal_date"
+      ]
+    },
+    {
+      "name": "microcap400_index_daily",
+      "module": "alphahome.features.recipes.python.index.microcap400_index_daily",
+      "target": "features.microcap400_index_daily",
+      "sources": [
+        "rawdata.others_calendar",
+        "rawdata.stock_basic",
+        "rawdata.stock_dailybasic",
+        "rawdata.stock_st",
+        "rawdata.stock_namechange",
+        "rawdata.stock_daily"
+      ],
+      "strategies": [
+        "full"
+      ],
+      "primary_keys": [
+        "trade_date"
+      ]
+    },
+    {
+      "name": "microcap400_daily_ew",
+      "module": "alphahome.features.recipes.python.index.microcap400_daily_ew",
+      "target": "features.microcap400_daily_ew",
+      "sources": [
+        "rawdata.others_calendar",
+        "rawdata.stock_basic",
+        "rawdata.stock_dailybasic",
+        "rawdata.stock_st",
+        "rawdata.stock_namechange",
+        "rawdata.stock_daily"
+      ],
+      "strategies": [
+        "full"
+      ],
+      "primary_keys": [
+        "trade_date"
+      ]
     }
   ]
 }

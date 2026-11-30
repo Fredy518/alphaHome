@@ -16,6 +16,50 @@
 
 ---
 
+## 全球配置日频数据
+
+首次部署运行[全球配置建表与视图 SQL](../scripts/database/global_allocation_daily.sql)。六个注册任务使用现有日常更新入口，SMART 回看15个自然日。Wind 取数需要已登录的本机桌面 Excel/Wind 插件，每次使用独立临时工作簿。
+
+| 查询入口 | 数据含义 |
+|---|---|
+| `rawdata.index_sp500_total_return`、`rawdata.index_nasdaq100_total_return` | `date, value`，Yahoo 的 ^SP500TR 和 FRED 的 NASDAQXNDX，美元全收益指数点位 |
+| `rawdata.macro_global_daily` | `series_id, date, value`，Wind M0067855 与 G8322317 分别为每美元对应的在岸、离岸人民币数。G1147401 为美国财政部10年实际利率，可辨识的非零 Wind 观测用于补充 FRED |
+| `features.us_real_yield_10y_daily` | `date, yield_pct, source_series`，优先 FRED DFII10，缺日由 Wind G1147401 补充。百分数可为零或负数 |
+| `rawdata.macro_us_ig_oas`、`rawdata.macro_us_hy_oas` | ICE BofA 投资级与高收益公司债 OAS，FRED 代码分别为 BAMLC0A0CM、BAMLH0A0HYM2。`value` 乘100得 bp。按源保留月末周末观测 |
+| `features.us_equity_rmb_total_return` | 两只美元全收益指数各自匹配在岸 CNY 和离岸 CNH。`previous_date` 与 `date` 均为指数和对应汇率共有的估值日。`usd_return, fx_return, rmb_return` 均为区间小数收益 |
+
+这些观察日和入库时间用于历史估值。涉及境内收盘信号时，还需匹配海外收盘和数据公布时点。FRED 对两条 ICE 序列提供滚动三年窗口。[投资级 OAS 来源说明](https://fred.stlouisfed.org/series/BAMLC0A0CM) · [高收益债 OAS 来源说明](https://fred.stlouisfed.org/series/BAMLH0A0HYM2)
+
+### 全球配置扩展
+
+22 个采集任务沿用 AlphaHome 工作日的「日常更新 → 数据采集 → 智能增量」。月度、季度和年度数据按来源披露频率入库。逐来源、逐序列的记录数和首末日期可查询 `features.global_allocation_source_coverage`。各来源通过同名 `rawdata` 视图提供查询。
+
+| 研究用途 | 查询入口 | 日期与口径 |
+|---|---|---|
+| 美元资产总回报与人民币拆分 | `features.global_allocation_rmb_returns` | 选择 `asset_id`、`measure` 和 `fx_basis`。本币和汇率共用 `previous_date` 至 `date` 的区间。只读取有真实共同观测的日期。 |
+| 国际股指与现金 | `features.global_index_currency_returns`、`features.global_us_bill_monthly_rmb` | 21 个股指保留原指数口径，汇率保留来源。国库券用月收益和月末可得汇率。 |
+| 美债实际利率、通胀、信用与波动率 | `rawdata.global_economic_indicators`、`rawdata.global_risk_indices`、`rawdata.global_asset_history` | FRED、Cboe、Wind 独立留存。MOVE.GI 是利率波动率，BAAFF 和两条 OAS 分开。 |
+| 在岸远期与跨时区 | `rawdata.fx_swap_curve`、`rawdata.global_exchange_sessions` | 前者为 CFETS 16:30 快照，包含远端全价、点数和到期日。后者的 `open_utc`、`close_utc` 来自计划交易日历。 |
+| 宏观初值与可见时间 | `rawdata.us_macro_release_values`、`rawdata.unemployment_vintages`、`features.us_macro_publication_events`、`features.us_payroll_release_history` | 非农按统计月份连接最初和后续报告值以及可核对的发布日期。事件表保留供应商原始时间，季度存档的季度首日表示版本标签。 |
+| 境内场内实施 | `features.qdii_listing_benchmarks`、`features.qdii_price_nav_daily`、`features.qdii_benchmark_tracking` | 按一只场内产品一个交易所代码查询。已公告净值取公告日严格早于交易日的最近有效估值。跟踪差采用同估值日和参考汇率，按当前基准映射。 |
+| 组合估值与久期 | `rawdata.global_portfolio_facts` | 发行人季度资料中的基金持仓 P/E、P/B 或债券有效久期。跟踪当期发行人披露日期。 |
+| 检查跨资产证据 | `rawdata.global_futures_positions`、`rawdata.federal_benchmark_yields`、`rawdata.jgb_yield_curve`、`rawdata.global_policy_rates` | CFTC 以持仓观察日为键，金融期货为资产管理机构，商品为管理资金。德国为当期基准券，日本为固定期限名义曲线。 |
+
+扩展部署在第一批建表之后，依次执行 `scripts/database/global_allocation_expansion.sql`、`global_allocation_sources.sql`、`global_allocation_supplement.sql`、`global_allocation_publications.sql`、`global_allocation_facts.sql`、`bitcoin_spot_daily.sql`、`global_allocation_research_views.sql`、`global_allocation_currency_views.sql`、`global_allocation_coverage.sql`。Wind 使用已登录的 Windows Excel 插件，iShares 季度 PDF 使用 PATH 中的 Poppler `pdftotext`。
+
+首次部署发布快照时，在第一批建表后执行 `scripts/database/global_allocation_observation_snapshots.sql`。`rawdata.macro_h41_wednesday` 同时保留周三余额日与实际发布日。`rawdata.macro_ecocal_snapshots` 按实际抓取时间保留财经日历预期和公布值，采集窗口覆盖实际抓取日时才追加快照。
+
+### 比特币现货美元与人民币日线
+
+`coinbase_btc_usd_daily` 和 `kraken_xbt_usd_daily` 随现有「日常更新」运行。Coinbase 的 BTC-USD 为主行情，按 UTC 自然日从 2015-07-20 分段取数。Kraken 的 XBT/USD 提供独立对照，首次回填公共接口可返回的近期完整日线，随后保留已积累的历史。两源均保存美元开高低收和以 BTC 计的成交量。SMART 回看 15 个自然日，可补入休息日期间漏跑的周六、周日。[Coinbase 日线](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) · [Kraken OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data)
+
+| 用途 | 查询入口与口径 |
+|---|---|
+| 核对两家交易所 | `features.btc_spot_daily` 每天一行，`close` 是 Coinbase 主收盘，`kraken_close` 是同时段校验价。价差 `kraken_minus_coinbase_bps` = (Kraken / Coinbase − 1) × 10,000。校验源覆盖之外保留空值。原始表为 `rawdata.btc_usd_daily` 和 `rawdata.xbt_usd_daily`。 |
+| A 股信号可见性 | `date` 是 UTC 观察日。该日 K 线在次日北京时间 08:00 结束，可按 `close_time_beijing` 筛选。`coinbase_first_seen_at` 和 `kraken_first_seen_at` 另外记录本库的首次收件时刻。 |
+| 人民币估值及收益 | `features.btc_spot_rmb_daily` 按 `fx_basis` 区分 CNY 和 CNH。使用观察日或之前最近的 Wind 即期报价，`fx_date` 和 `fx_age_days` 显示实际报价日期和已沿用天数。周末也保留 BTC 日收益。`usd_return`、`fx_return` 和 `rmb_return` 以小数表示。汇率源提供观察日期，逐笔发布时间另需证据。 |
+| 与其他资产比较 | `features.global_allocation_rmb_returns` 取 `asset_id='BTC-USD'`，只比较资产和汇率共有观察日。逐源首末日期、记录数及最近写库时间见 `features.global_allocation_source_coverage`。 |
+
 ## 零、旧策略 40 指标历史合同（1 表）
 
 ### `excel.macro_style_rotation_legacy` — 原始工作簿的可追溯历史面板
@@ -32,8 +76,8 @@
 - **生产覆盖**：4,760 行，4,507 个有效观测，253 个显式缺失；40 个指标、119 个月的键均存在，无重复主键。
 - **40 指标合同**：GROWTH 10 个、CONSUMPTION 7 个、CURRENCY 7 个、REAL_ESTATE 7 个、RATE 9 个；它是研究输入全集，不等于最终 13 票规则。
 - **消费指标更正**：合同中是 `tot_retail_sales_yoy`，不是原 13 票代码中误写的 `retail_sales_yoy`。
-- **任务行为**：`excel_macro_style_rotation_legacy` 可随“全选 + 智能增量”一起运行；固定重读只读历史区间并按主键幂等回写。任务会严格校验上述 SHA-256，工作簿内容漂移时失败关闭，不覆盖冻结历史。
-- **路径配置**：优先读取任务配置 `excel_file_path`，其次读取环境变量 `ALPHAHOME_MACRO_STYLE_ROTATION_WORKBOOK`，最后回退到 AlphaHome 相邻的 `macroStrategy/宏观指标与逻辑.xlsx`；不依赖固定盘符。
+- **归档状态（2026-10-19）**：`excel_macro_style_rotation_legacy` 已取消任务注册，不再出现在 GUI 或生产采集列表中。原工作簿、解析代码、`excel` 历史表及 `rawdata` 视图保留；后续指标由各在线采集任务维护。档案解析仍严格校验上述 SHA-256。
+- **档案路径**：原路径解析逻辑保留供历史恢复使用：任务配置 `excel_file_path`、环境变量 `ALPHAHOME_MACRO_STYLE_ROTATION_WORKBOOK`、AlphaHome 相邻的 `macroStrategy/宏观指标与逻辑.xlsx`，依次回退。
 
 ---
 
@@ -89,8 +133,9 @@
 
 ### 3A. `excel.macro_dr007_history` — DR007 历史缓存证据
 
-`rawdata.macro_dr007_history` 指向本表。该序列用于没有 Wind/iFinD 在线
-API 权限时的历史研究补库，不替代实时官方数据源。
+`rawdata.macro_dr007_history` 指向本表。该序列保留为历史研究档案。
+自 2026-10-19 起，`excel_macro_dr007_history` 取消任务注册；在线维护改用
+独立的 `tushare_macro_dr007`，不会覆盖此表或改变旧视图的来源。
 
 | 字段 | 类型 | 口径/说明 |
 |---|---|---|
@@ -108,10 +153,26 @@ API 权限时的历史研究补库，不替代实时官方数据源。
   指标编号 `L001619493`。
 - **现有覆盖**：2014-12-15 至 2025-05-27，共 2,799 行；2021-09-01
   至 2024-12-31 覆盖全部 807 个沪深交易日。
-- **维护约束**：`tasks.excel_macro_dr007_history.expected_workbook_sha256`
-  锁定来源版本；工作簿变化后必须复核哈希再更新配置。
+- **档案约束**：保留 `tasks.excel_macro_dr007_history.expected_workbook_sha256`
+  和原解析代码供审计恢复；日常采集不再读取工作簿。
 - **使用边界**：工作簿含周末缓存值，模型输入只连接正式交易日；
   `FR007` 与 `DR007` 不是同一指标，禁止拼接或相互冒充。
+
+### 3B. `tushare.macro_dr007` — 在线 DR007 日加权利率
+
+- **任务/视图**：`tushare_macro_dr007` / `rawdata.macro_dr007`。
+- **来源合同**：[Tushare repo_daily](https://tushare.pro/document/2?doc_id=256)，
+  固定 `ts_code=DR007.IB`、`repo_maturity=DR007`，仅取 `weight` 为 `dr007_pct`（%）。
+  `close_pct` 单独保留源端收盘价；不得替代加权利率。也不得使用 FR007/FDR007 填空。
+- **更新**：2014-12-15 起按每 365 个自然日分批；SMART 回看 10 天；
+  截止时间最多为上海时区昨日，避免写入当天尚未完成的加权价。
+  保留银行间市场工作周末，由下游按用途对齐股票交易日历。
+- **质量**：错误品种、缺失/无效加权价、空日期、重复日期和未来日期均报错；
+  原始字段 `source_vendor/source_api/source_field` 与证据状态随行保存。
+- **可用时间**：`availability_date_proxy` 仅是收盘日期代理；
+  `update_time` 是本次入库时间，历史补采不构成当时可用或逐次修订证据。
+- **迁移**：先单独安装新表及完整 `rawdata` 映射，再运行采集。
+  旧 `macro_dr007_history` 继续供固定历史研究读取，不自动切换下游假设。
 
 ### 4. `akshare.macro_money_supply` — 中国货币供应量（M0/M1/M2，长表）
 
@@ -353,16 +414,16 @@ API 权限时的历史研究补库，不替代实时官方数据源。
 - **用途**：`market_regime_label` 分类辅助（risk_on/risk_off）
 - **⚠️ 口径注意**：仅收盘价（无 OHLC）。fallback Yahoo ^VIX 口径一致无需降权
 
-### 19. `fred.macro_credit_spread` — 美国信用利差
+### 19. `fred.macro_credit_spread` — 穆迪 Baa 企业债收益率减有效联邦基金利率
 
 | 字段 | 类型 | 口径/说明 |
 |---|---|---|
 | `date` *(PK)* | DATE | 交易日 |
-| `credit_spread` | NUMERIC | Baa-Aaa 企业债收益率利差（**pp**） |
+| `credit_spread` | NUMERIC | 穆迪 Baa 企业债收益率减有效联邦基金利率（百分点） |
 
 - **数据源**：FRED `BAAFF`
 - **新鲜度**：最新 2026-06-17，✅ 新鲜
-- **用途**：信用风险先行指标。走阔=风险偏好下降/流动性紧张
+- **用途**：观察长期公司债收益率相对隔夜政策利率的变化。独立验证信用风险时，另读 `rawdata.macro_us_ig_oas`、`rawdata.macro_us_hy_oas`。
 - **⚠️ 单位**：pp（百分点），非 %
 
 ---
@@ -493,15 +554,15 @@ API 权限时的历史研究补库，不替代实时官方数据源。
 
 | 需求 | 推荐表/计算 |
 |---|---|
-| 美实际利率 | `macro_bond_rate(US,10y) - macro_usa_cpi.cpi_yoy` |
+| 美国 10 年期实际利率 | `features.us_real_yield_10y_daily.yield_pct`（TIPS 市场收益率，单位为 %）；历史策略的名义收益率减已公布 CPI 同比单列为代理指标 |
 | 美联储政策姿态(实时) | `macro_fed_rate.target_upper`（**非** fed_decision，后者滞后） |
 | 政策利率变动 | `macro_policy_rate.lpr_1y`（中国）；`macro_fed_rate.target_upper`（美国） |
 | M1-M2 剪刀差 | `macro_money_supply` 中 `M2.yoy - M1.yoy` |
-| 国内流动性 | `macro_repo_rate.fr007`（DR007 代理，降权）+ `macro_cn_cb_balance`（外汇占款） |
+| 国内流动性 | `rawdata.macro_dr007.dr007_pct`（存款类机构 7 天回购成交加权利率）及 `macro_cn_cb_balance`（外汇占款） |
 | 全球流动性 | `macro_fed_balance.total_assets`（QT/QE）+ `macro_fed_rate` |
-| 信用风险 | `macro_credit_spread.credit_spread`（走阔=紧张） |
+| 美国公司债信用风险 | `macro_us_ig_oas.value`、`macro_us_hy_oas.value`（百分点） |
 | TED 实时替代 | `macro_sofr.sofr - macro_us_short_rate.iorb` |
-| 风险偏好 | `macro_vix.vix_close` + `macro_credit_spread` |
+| 风险偏好 | `macro_vix.vix_close` 配合投资级和高收益债 OAS，分别取 `macro_us_ig_oas.value` 和 `macro_us_hy_oas.value` |
 | 输入型通胀 | `macro_cci.cci` |
 | 旧策略中长期贷款票 | `macro_mlt_loan.total_mlt_monthly_100m_cny`，按官方发布时间做 PIT |
 | 旧策略房地产三票 | `macro_housing_newstarts` 的新开工/竣工/销售 `monthly_yoy_derived`，2 月使用 1—2 月合并桶 |

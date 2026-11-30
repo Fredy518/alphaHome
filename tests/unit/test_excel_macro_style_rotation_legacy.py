@@ -148,8 +148,9 @@ def test_task_accepts_portable_environment_path(monkeypatch, tmp_path):
     assert task.workbook_path == path
 
 
-def test_task_is_registered_for_smart_execution():
-    assert "excel_macro_style_rotation_legacy" in UnifiedTaskFactory._task_registry
+def test_archived_task_keeps_its_historical_loader_contract():
+    assert ExcelMacroStyleRotationLegacyTask.archived is True
+    assert "excel_macro_style_rotation_legacy" not in UnifiedTaskFactory._task_registry
 
     task = ExcelMacroStyleRotationLegacyTask(db_connection=_MockDB())
     assert task.data_source == "excel"
