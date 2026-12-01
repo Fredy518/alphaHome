@@ -100,3 +100,9 @@ AlphaHome 模块，不调用 Codex 或外部研究项目。默认每日上海本
 失败后每隔 30 分钟最多重试两次，最长 6 小时，同名任务不重叠。
 采用当前用户交互登录，无需保存密码；电脑关闭或未登录时无法执行，登录后补跑。
 `pythonw.exe` 使任务后台运行不弹出控制台窗口；过程状态以回执和任务退出码为准。
+
+本机自 2026-12-01 起使用专用解释器
+`E:\AlphaHomeRuntimes\fund-pools-20261201\Scripts\pythonw.exe`。重建时在仓库根目录
+将 `UV_PROJECT_ENVIRONMENT` 指向新的专用目录，运行
+`uv sync --locked --python 3.12 --extra akshare --extra tinysoft --extra massive`。先用新环境执行
+`python -m alphahome.curation.fund_pools`，核对生成的任务清单及数据截止日，再切换计划任务。
