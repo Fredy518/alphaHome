@@ -8,7 +8,7 @@ AlphaHome 是一个面向个人和内部投研环境的量化数据与离线特�
 | --- | --- | --- |
 | `alphahome.fetchers` | 可用 | 统一任务框架，已覆盖 Tushare、AkShare、Tinysoft、Excel 等数据源任务 |
 | `alphahome.common` | 可用 | 配置、数据库、日志、任务生命周期、批处理规划等基础设施 |
-| `alphahome.features` | 可用 | 离线特征和物化视图，当前有 43 个注册配方，详见生成清单 |
+| `alphahome.features` | 可用 | 离线特征和物化视图，当前有 46 个注册配方，详见生成清单 |
 | `alphahome.factors` | 可用 | P/G 因子任务契约、FactorCoordinator、审计、诊断与可回滚修复 |
 | `alphahome.pit` | 可用 | PIT 财务表 manager、财务指标 calculator 和 PIT 更新协调器 |
 | `alphahome.providers` | 部分可用 | 面向研究脚本的简化数据访问工具 `AlphaDataTool` |
@@ -95,7 +95,7 @@ Parquet 仅作入库事务的不可变审计与恢复输入，下游不读取 Ex
 部署边界、冻结版本和影子运行证据见
 [公募基金仓位测算 AlphaHome 生产接入记录](docs/tasks/fundpos_production_integration_20260914.md)。
 
-正式入口、运行状态与退役条件见[生产入口矩阵](docs/architecture/production-entrypoints.md)，206 个任务与 43 个配方详见[生成清单](docs/architecture/entrypoint-inventory.json)。生产迁移、角色、凭据、备份恢复和服务更新见[切换手册](docs/setup/production-cutover-runbook.md)。
+正式入口、运行状态与退役条件见[生产入口矩阵](docs/architecture/production-entrypoints.md)，240 个任务与 46 个配方详见[生成清单](docs/architecture/entrypoint-inventory.json)。生产迁移、角色、凭据、备份恢复和服务更新见[切换手册](docs/setup/production-cutover-runbook.md)。
 
 ## 项目结构
 

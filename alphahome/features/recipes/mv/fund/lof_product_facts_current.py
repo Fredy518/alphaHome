@@ -12,11 +12,13 @@ class LOFProductFactsCurrentMV(BaseFeatureView):
     source_tables = [
         "rawdata.fund_basic",
         "rawdata.fund_daily",
+        "rawdata.fund_candidate_daily_quote",
         "rawdata.fund_nav",
         "rawdata.fund_overview_em",
         "rawdata.others_calendar",
     ]
     refresh_strategy = "full"
+    required_definition_marker = "fund_candidate_daily_quote"
     quality_checks = {
         "grain": "one row per exchange LOF",
         "required_keys": ["fund_code", "as_of_date"],
@@ -42,7 +44,8 @@ class LOFProductFactsCurrentMV(BaseFeatureView):
            (d.price_date=c.as_of_date AND d.amount_20d_days=20 AND d.invalid_days=0
              AND n.nav_date IS NOT NULL AND a.aum_100m>0 AND b.list_date IS NOT NULL)
              AS core_facts_complete,
-           'rawdata.fund_basic,rawdata.fund_daily,rawdata.fund_nav,rawdata.fund_overview_em'::text AS _source_table,
+           'rawdata.fund_basic,rawdata.fund_daily,rawdata.fund_nav,rawdata.fund_overview_em' ||
+             CASE WHEN d.has_wind_quote THEN ',wind.fund_no_trade_daily' ELSE '' END AS _source_table,
            now() AS _processed_at,c.as_of_date AS _data_version,
            'LOF'::text AS product_type,b.benchmark,b.invest_type,b.fund_type,
            a.aum_date,a.aum_known_date,a.aum_scope
@@ -52,9 +55,10 @@ class LOFProductFactsCurrentMV(BaseFeatureView):
              max(close) FILTER(WHERE trade_date=c.as_of_date) AS latest_close,
              avg(amount)/100000.0 AS amount_20d_100m,
              count(DISTINCT trade_date) FILTER(WHERE amount IS NOT NULL) AS amount_20d_days,
+             bool_or(source='wind') AS has_wind_quote,
              count(*) FILTER(WHERE close<=0 OR close IS NULL OR amount<0
                  OR amount='NaN'::numeric OR close='NaN'::numeric) AS invalid_days
-      FROM rawdata.fund_daily WHERE ts_code=i.fund_code AND trade_date IN (SELECT day FROM days)
+      FROM rawdata.fund_candidate_daily_quote WHERE ts_code=i.fund_code AND trade_date IN (SELECT day FROM days)
     ) d ON true
     LEFT JOIN LATERAL (
       SELECT nav_date,ann_date,unit_nav FROM rawdata.fund_nav

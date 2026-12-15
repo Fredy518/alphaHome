@@ -132,7 +132,7 @@ PIT 审计结果写入 `pit.pit_audit_snapshot`。GUI 的 `PIT 管理` 页签负
 
 ## 因子管理
 
-P v2.0 与 G v1.1 的生产快照日期是自然周五，包含节假日周五。自动运行只处理
+P v2.0 与 [G v1.2](review-fixes-20261215.md) 的生产快照日期是自然周五，包含节假日周五。自动运行只处理
 运行日前最近一个完整周五；非周五生产写入会被应用校验和数据库约束同时拒绝。
 
 `FactorCoordinator` 是唯一生产编排入口，支持 `smart`、`manual`、`full`、`audit`。

@@ -55,7 +55,7 @@ class GFactorTask(FactorTask):
         readiness_dependencies=(),
         supported_modes=("smart", "manual", "full", "audit"),
         calculator_class=GFactorCalculator,
-        formula_version="v1.1",
+        formula_version=GFactorCalculator.FORMULA_VERSION,
         eligibility_policy="same_date_p_with_existing_history_threshold",
         audit_denominator="same_date_p_snapshot",
         history_lookback_days=730,

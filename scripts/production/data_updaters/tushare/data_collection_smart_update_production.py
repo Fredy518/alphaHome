@@ -45,7 +45,7 @@ from alphahome.common.constants import UpdateTypes  # noqa: E402
 from alphahome.common.config_manager import get_database_url  # noqa: E402
 from alphahome.fetchers.tasks import discover_tasks  # noqa: E402
 from alphahome.fetchers.sources.excel.input_file import missing_excel_input_reason  # noqa: E402
-from alphahome.common.collection_receipt import task_receipt, write_receipt  # noqa: E402
+from alphahome.common.collection_receipt import task_receipt, terminal_receipt_missing, write_receipt  # noqa: E402
 from alphahome.common.run_models import target_fingerprint  # noqa: E402
 
 logger = get_logger(__name__)
@@ -787,7 +787,7 @@ async def main():
     success = await updater.run_production_update()
 
     # 返回退出码
-    if updater.receipt_dir is not None and not updater.receipt_recorded:
+    if terminal_receipt_missing(updater):
         logger.error("Collection completed without a terminal receipt; operational acceptance is unverified")
         success = False
     sys.exit(0 if success else 1)

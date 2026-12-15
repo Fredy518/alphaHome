@@ -66,3 +66,8 @@ def write_receipt(path: Path, record: Mapping[str, Any]) -> str:
         if os.path.exists(temporary):
             os.unlink(temporary)
     return hashlib.sha256(encoded).hexdigest()
+
+
+def terminal_receipt_missing(updater) -> bool:
+    """Collection can commit successfully even if the terminal receipt failed."""
+    return updater.receipt_dir is not None and not updater.receipt_recorded

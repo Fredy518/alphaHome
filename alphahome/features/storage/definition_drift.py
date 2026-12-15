@@ -37,8 +37,9 @@ def definition_seal(recipe, definition):
 
 def definition_drift(recipe, definition, comment):
     marker = getattr(recipe, "required_definition_marker", None)
-    if marker and marker not in (definition or ""):
-        return f"migration_required: {recipe.full_name} is missing {marker}"
+    for fragment in (marker, *getattr(recipe, "required_definition_fragments", ())):
+        if fragment and fragment not in (definition or ""):
+            return f"migration_required: {recipe.full_name} is missing {fragment}"
     if recipe_signature(recipe) is None:
         return None
     expected = definition_seal(recipe, definition) if definition else None

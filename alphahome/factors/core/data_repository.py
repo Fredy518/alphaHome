@@ -441,7 +441,7 @@ class PFactorDataRepository:
 
 
 class GFactorDataRepository:
-    """Own same-day P eligibility and legal-Friday history reads for G v1.1."""
+    """Own same-day P eligibility and legal-Friday history reads for G v1.2."""
 
     def __init__(self, context: Any, logger: logging.Logger):
         self.context = context

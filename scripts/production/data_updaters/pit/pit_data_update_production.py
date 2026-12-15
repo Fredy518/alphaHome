@@ -13,4 +13,4 @@ from alphahome.pit.pit_data_update_production import PITDataUpdateCoordinator, m
 __all__ = ["PITDataUpdateCoordinator", "main"]
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit(asyncio.run(main()))

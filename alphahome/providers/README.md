@@ -52,7 +52,7 @@ get_adj_factor_data(symbols=None, start_date=None, end_date=None)
 get_index_weights(index_code, start_date, end_date, symbols=None, monthly=False)
 ```
 
-返回指数成分权重。`monthly=True` 时只取月末附近记录。
+返回指数成分权重。`monthly=True` 按查询区间内每月最后一份指数快照取数，未完月份也只使用截止日前已有的快照。选定日期后再按 `symbols` 筛选，空列表返回空结果。
 
 ### `get_stock_info`
 

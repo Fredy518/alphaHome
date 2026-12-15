@@ -80,6 +80,7 @@ def _fact():
         "amount_20d_days": 20,
         "price_date": "2026-09-15",
         "nav_date": "2026-09-14",
+        "nav_ann_date": "2026-09-15",
         "share_date": "2026-09-15",
         "core_facts_complete": True,
         "list_date": "2012-05-28",
@@ -400,6 +401,7 @@ def test_freshness_tolerance_uses_trading_calendar_including_holidays(automation
         as_of_date="2026-10-08",
         price_date="2026-10-08",
         nav_date="2026-09-29",
+        nav_ann_date="2026-09-29",
         share_date="2026-09-30",
     )
     plan = _build_plan(automation_db, date(2026, 10, 9))
@@ -449,6 +451,7 @@ def test_incomplete_new_product_is_deferred_and_retried_after_discovery_cutoff(
             as_of_date="2026-10-14",
             price_date="2026-10-14",
             nav_date="2026-10-14",
+            nav_ann_date="2026-10-14",
             share_date="2026-10-14",
             core_facts_complete=True,
             amount_20d_days=20,

@@ -16,6 +16,7 @@ class MacroLiquidityMonthlyMV(BaseFeatureView):
     description = "社融/M1/M2 增速、社融脉冲、货币结构"
     source_tables = ["rawdata.macro_sf_month", "rawdata.macro_cn_m"]
     refresh_strategy = "full"
+    required_definition_marker = "calendar_comparisons"
 
     create_sql = """
         CREATE MATERIALIZED VIEW features.mv_macro_liquidity_monthly AS
@@ -56,37 +57,25 @@ class MacroLiquidityMonthlyMV(BaseFeatureView):
             FROM sf
             FULL OUTER JOIN money ON sf.month = money.month
         ),
-        with_derived AS (
-            SELECT
-                month,
-                month_end_date,
-                sf_month_inc,
-                sf_cum_inc,
-                sf_stock,
-                m0,
-                m0_yoy,
-                m1,
-                m1_yoy,
-                m2,
-                m2_yoy,
-                -- M1-M2 剪刀差
-                m1_yoy - m2_yoy AS m1_m2_spread,
-                -- 社融同比增速（近似）
-                CASE WHEN LAG(sf_stock, 12) OVER (ORDER BY month) > 0
-                    THEN (sf_stock - LAG(sf_stock, 12) OVER (ORDER BY month)) * 100.0
-                         / LAG(sf_stock, 12) OVER (ORDER BY month)
-                    ELSE NULL
-                END AS sf_stock_yoy,
-                -- 社融脉冲（当月增量 vs 12 个月均值）
-                sf_month_inc / NULLIF(
-                    AVG(sf_month_inc) OVER (ORDER BY month ROWS BETWEEN 12 PRECEDING AND 1 PRECEDING),
-                    0
-                ) AS sf_pulse,
-                -- M1 增速变化
-                m1_yoy - LAG(m1_yoy) OVER (ORDER BY month) AS m1_yoy_chg,
-                -- M2 增速变化
-                m2_yoy - LAG(m2_yoy) OVER (ORDER BY month) AS m2_yoy_chg
-            FROM combined
+        dated AS (
+            SELECT *, TO_DATE(month, 'YYYYMM') AS month_start FROM combined
+        ),
+        calendar_comparisons AS (
+            SELECT c.*,
+                   c.m1_yoy - c.m2_yoy AS m1_m2_spread,
+                   CASE WHEN y.sf_stock > 0 THEN
+                       (c.sf_stock - y.sf_stock) * 100.0 / y.sf_stock
+                   END AS sf_stock_yoy,
+                   CASE WHEN COUNT(c.sf_month_inc) OVER prior_year = 12 THEN
+                       c.sf_month_inc / NULLIF(AVG(c.sf_month_inc) OVER prior_year, 0)
+                   END AS sf_pulse,
+                   c.m1_yoy - p.m1_yoy AS m1_yoy_chg,
+                   c.m2_yoy - p.m2_yoy AS m2_yoy_chg
+            FROM dated c
+            LEFT JOIN dated p ON p.month_start = c.month_start - INTERVAL '1 month'
+            LEFT JOIN dated y ON y.month_start = c.month_start - INTERVAL '1 year'
+            WINDOW prior_year AS (ORDER BY c.month_start
+                RANGE BETWEEN INTERVAL '12 months' PRECEDING AND INTERVAL '1 month' PRECEDING)
         )
         SELECT
             month,
@@ -106,6 +95,7 @@ class MacroLiquidityMonthlyMV(BaseFeatureView):
             m1_m2_spread,
             -- 流动性信号（M1-M2 剪刀差上升 + 社融脉冲 > 1）
             CASE
+                WHEN m1_m2_spread IS NULL OR sf_pulse IS NULL THEN NULL
                 WHEN m1_m2_spread > 0 AND sf_pulse > 1 THEN 1
                 WHEN m1_m2_spread < -2 AND sf_pulse < 0.8 THEN -1
                 ELSE 0
@@ -114,7 +104,7 @@ class MacroLiquidityMonthlyMV(BaseFeatureView):
             'rawdata.macro_sf_month,rawdata.macro_cn_m' AS _source_table,
             NOW() AS _processed_at,
             CURRENT_DATE AS _data_version
-        FROM with_derived
+        FROM calendar_comparisons
     """
 
     def get_create_sql(self) -> str:

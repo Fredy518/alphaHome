@@ -380,7 +380,7 @@
           "audit"
         ],
         "calculator_class": "alphahome.factors.core.g_factor_calculator.GFactorCalculator",
-        "formula_version": "v1.1",
+        "formula_version": "v1.2",
         "cadence": "weekly_friday",
         "date_strategy": "calendar_friday_last_complete",
         "eligibility_policy": "same_date_p_with_existing_history_threshold",
@@ -2656,7 +2656,9 @@
       "sources": [
         "tushare.fund_share",
         "tushare.fund_nav",
-        "tushare.fund_etf_basic"
+        "tushare.fund_etf_basic",
+        "tushare.fund_basic",
+        "tushare.others_calendar"
       ],
       "strategies": [
         "full",
@@ -2997,6 +2999,7 @@
         "rawdata.fund_etf_basic",
         "rawdata.fund_basic",
         "rawdata.fund_daily",
+        "rawdata.fund_candidate_daily_quote",
         "rawdata.fund_nav",
         "rawdata.fund_share"
       ],
@@ -3013,6 +3016,7 @@
       "sources": [
         "rawdata.fund_basic",
         "rawdata.fund_daily",
+        "rawdata.fund_candidate_daily_quote",
         "rawdata.fund_nav",
         "rawdata.fund_overview_em",
         "rawdata.others_calendar"

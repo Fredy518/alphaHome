@@ -125,6 +125,11 @@ SELECT {', '.join('f.'+c for c in ETF_FACT_COLUMNS)},
        'legacy_etf_aum_contract'::text AS aum_scope
 FROM features.mv_etf_product_facts_current f
 LEFT JOIN rawdata.fund_basic b ON b.ts_code=f.fund_code
+WHERE f.fund_code ~ '[.](SH|SZ)$'
+  AND NOT EXISTS (
+      SELECT 1 FROM features.mv_lof_product_facts_current l
+      WHERE l.fund_code = f.fund_code
+  )
 UNION ALL
 SELECT * FROM features.mv_lof_product_facts_current;
 """

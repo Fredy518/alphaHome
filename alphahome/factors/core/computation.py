@@ -1,4 +1,4 @@
-"""I/O-free entrypoints around the frozen P v2.0 and G v1.1 formulas."""
+"""I/O-free entrypoints around the frozen P v2.0 and G v1.2 formulas."""
 
 from __future__ import annotations
 

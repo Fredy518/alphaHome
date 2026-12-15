@@ -7,7 +7,7 @@
 基于P因子数据计算G因子（成长能力指标），严格遵循Point-in-Time原则。
 简化版：移除权重系统，统一使用权重1.0，提高因子可解释性和稳定性。
 
-🚀 核心特性 (v1.1):
+🚀 核心特性 (v1.2):
 1. **四个成长子因子**: 效率惊喜、效率动量、营收动量、利润动量
 2. **简化权重系统**: 统一权重1.0，消除数据源偏好
 3. **前瞻性成长指标**: 基于Forecast数据的增长预期
@@ -33,7 +33,7 @@
 4. 简化权重系统，提高计算一致性
 
 Author: AI Assistant
-Date: 2025-09-01 (v1.1 - 简化权重系统)
+Date: 2026-12-15 (v1.2 - 统一同比匹配窗口)
 """
 
 import logging
@@ -52,6 +52,8 @@ from alphahome.factors.persistence import FactorSnapshotWriter
 
 class GFactorCalculator:
     """生产级G因子计算器 (基于P因子数据的高性能实现)"""
+
+    FORMULA_VERSION = "v1.2"
 
     def __init__(
         self,
@@ -370,86 +372,56 @@ class GFactorCalculator:
             self.logger.error(f"计算G因子子指标失败: {e}")
             return None
 
+    def _yoy_matches(self, group: pd.DataFrame, observation_dates):
+        """Match both the score and dispersion to the same prior snapshots.
+
+        The nearest eligible Friday wins. Equidistant matches use the earlier
+        Friday. Never match a row against itself, even with custom windows.
+        """
+        dates = pd.to_datetime(group["calc_date"], errors="coerce")
+        values = dates.to_numpy(dtype="datetime64[ns]")
+        positions = np.argsort(values, kind="stable")
+        positions = positions[~np.isnat(values[positions])]
+        history = values[positions]
+        interval = np.timedelta64(max(1, int(self.es_params.get("yoy_interval_weeks", 52))) * 7, "D")
+        tolerance = np.timedelta64(max(0, int(self.es_params.get("yoy_match_tolerance_days", 45))), "D")
+        for current in pd.to_datetime(observation_dates, errors="coerce").to_numpy(dtype="datetime64[ns]"):
+            if np.isnat(current):
+                yield None
+                continue
+            target = current - interval
+            insert = int(np.searchsorted(history, target))
+            candidates = [
+                i for i in (insert - 1, insert)
+                if 0 <= i < len(history) and history[i] < current
+                and abs(history[i] - target) <= tolerance
+            ]
+            if not candidates:
+                yield None
+                continue
+            best = min(candidates, key=lambda i: abs(history[i] - target))
+            yield int(positions[best])
+
     def _get_yoy_p_factor_data(
         self, group: pd.DataFrame, current_date: pd.Timestamp
     ) -> Optional[pd.Series]:
-        """获取同比P因子数据 (1年前)
-
-        Args:
-            group: 单只股票的P因子历史数据
-            current_date: 当前计算日期
-
-        Returns:
-            1年前的P因子记录
-        """
-        # 计算1年前的日期范围 (允许±30天的误差)
-        target_date = current_date - pd.DateOffset(years=1)
-        start_range = target_date - pd.DateOffset(days=30)
-        end_range = target_date + pd.DateOffset(days=30)
-
-        # 查找1年前的数据
-        yoy_candidates = group[
-            (group["calc_date"] >= start_range) & (group["calc_date"] <= end_range)
-        ]
-
-        if yoy_candidates.empty:
-            return None
-
-        # 返回最接近目标日期的记录
-        yoy_candidates = yoy_candidates.copy()
-        yoy_candidates["date_diff"] = abs(yoy_candidates["calc_date"] - target_date)
-        return yoy_candidates.loc[yoy_candidates["date_diff"].idxmin()]
+        match = next(self._yoy_matches(group, [current_date]))
+        return None if match is None else group.iloc[match]
 
     def _build_yoy_delta_series_52w(self, group: pd.DataFrame) -> List[float]:
-        """构建基于可配置间隔周数(默认52周)的ΔP_score(YoY)序列
-
-        说明:
-        - 遍历该股票的每个计算时点 t，找到最接近 t-intervalWeeks 的记录作为同比基准
-        - 采用 ±toleranceDays 容忍窗口，与 _get_yoy_p_factor_data 的口径保持一致
-        - 仅对存在同比基准的时点计入序列
-        """
+        """Use the same configurable matching policy for historical dispersion."""
         if group is None or group.empty:
             return []
-
-        sorted_group = group.sort_values("calc_date")
-        deltas: List[float] = []
-
-        interval_weeks = max(1, int(self.es_params.get("yoy_interval_weeks", 52)))
-        tolerance_days = max(0, int(self.es_params.get("yoy_match_tolerance_days", 45)))
-        dates = pd.to_datetime(sorted_group["calc_date"], errors="coerce").to_numpy(
-            dtype="datetime64[ns]"
+        ordered = group.sort_values("calc_date", kind="stable")
+        scores = pd.to_numeric(ordered["p_score"], errors="coerce").to_numpy(
+            dtype=float, na_value=np.nan
         )
-        scores = pd.to_numeric(sorted_group["p_score"], errors="coerce").to_numpy(
-            dtype=float
-        )
-        interval = np.timedelta64(interval_weeks * 7, "D")
-        tolerance = np.timedelta64(tolerance_days, "D")
-
-        for index, current_date in enumerate(dates):
-            if np.isnat(current_date):
-                continue
-            try:
-                target_date = current_date - interval
-                left = int(np.searchsorted(dates, target_date - tolerance, side="left"))
-                right = int(
-                    np.searchsorted(dates, target_date + tolerance, side="right")
-                )
-                if left >= right:
-                    continue
-                candidate_dates = dates[left:right]
-                differences = np.abs(
-                    (candidate_dates - target_date)
-                    .astype("timedelta64[ns]")
-                    .astype(np.int64)
-                )
-                match_index = left + int(np.argmin(differences))
-                if not np.isnan(scores[index]) and not np.isnan(scores[match_index]):
-                    deltas.append(float(scores[index]) - float(scores[match_index]))
-            except Exception:
-                # 保持旧版单点异常隔离语义。
-                continue
-
-        return deltas
+        matches = self._yoy_matches(ordered, ordered["calc_date"])
+        return [
+            float(scores[i] - scores[match])
+            for i, match in enumerate(matches)
+            if match is not None and np.isfinite(scores[i]) and np.isfinite(scores[match])
+        ]
 
     @staticmethod
     def _has_nonzero_p_score_dispersion(
@@ -460,7 +432,7 @@ class GFactorCalculator:
         P scores are governed at six decimal places.  Differences that become
         identical at that precision have a mathematical standard deviation of
         zero; binary-float subtraction can otherwise manufacture a tiny
-        positive denominator and overflow the unchanged G v1.1 formula.
+        positive denominator and overflow the G efficiency formula.
         """
         if not np.isfinite(std_delta) or std_delta <= 0:
             return False
@@ -696,7 +668,7 @@ class GFactorCalculator:
                 input_count=self.config.get("factor_input_count"),
                 duration_ms=self.config.get("factor_duration_ms"),
                 details={
-                    "formula_version": self.config.get("formula_version", "v1.1"),
+                    "formula_version": self.FORMULA_VERSION,
                     "source_snapshot": self.config.get("factor_source_snapshot"),
                 },
             )

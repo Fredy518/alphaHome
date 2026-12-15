@@ -30,6 +30,7 @@ class FuturesFeaturesDailyMV(BaseFeatureView):
         "rawdata.index_factor_pro",
     ]
     refresh_strategy = "full"
+    required_definition_marker = "broker_positions"
 
     create_sql = """
         CREATE MATERIALIZED VIEW features.mv_futures_features_daily AS
@@ -112,31 +113,28 @@ class FuturesFeaturesDailyMV(BaseFeatureView):
             FROM member_agg
         ),
 
-        -- 7. 前20席位（按多头持仓排序）
+        -- Rank brokers, not individual contracts held by the same broker.
+        broker_positions AS (
+            SELECT trade_date, exchange, LEFT(symbol, 2) AS fut_prefix, broker,
+                   SUM(COALESCE(long_hld, 0)) AS longs,
+                   SUM(COALESCE(short_hld, 0)) AS shorts,
+                   SUM(COALESCE(long_chg, 0)) AS long_changes,
+                   SUM(COALESCE(short_chg, 0)) AS short_changes
+            FROM tushare.future_holding
+            WHERE LEFT(symbol, 2) IN ('IF','IC','IM','IH')
+            GROUP BY trade_date, exchange, LEFT(symbol, 2), broker
+        ),
         top20 AS (
-            SELECT
-                trade_date,
-                fut_prefix,
-                SUM(COALESCE(long_hld, 0)) AS top20_long,
-                SUM(COALESCE(short_hld, 0)) AS top20_short,
-                SUM(COALESCE(long_chg, 0)) AS top20_long_chg,
-                SUM(COALESCE(short_chg, 0)) AS top20_short_chg
+            SELECT trade_date, fut_prefix,
+                   SUM(longs) AS top20_long, SUM(shorts) AS top20_short,
+                   SUM(long_changes) AS top20_long_chg, SUM(short_changes) AS top20_short_chg
             FROM (
-                SELECT
-                    trade_date,
-                    symbol,
-                    long_hld,
-                    short_hld,
-                    long_chg,
-                    short_chg,
-                    LEFT(symbol, 2) AS fut_prefix,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY trade_date, LEFT(symbol, 2)
-                        ORDER BY COALESCE(long_hld, 0) DESC
-                    ) AS rn
-                FROM tushare.future_holding
-                WHERE (symbol LIKE 'IF%%' OR symbol LIKE 'IC%%' OR symbol LIKE 'IM%%' OR symbol LIKE 'IH%%')
-            ) t
+                SELECT *, ROW_NUMBER() OVER (
+                    PARTITION BY trade_date, exchange, fut_prefix
+                    ORDER BY longs DESC, broker COLLATE "C"
+                ) AS rn
+                FROM broker_positions
+            ) ranked
             WHERE rn <= 20
             GROUP BY trade_date, fut_prefix
         ),

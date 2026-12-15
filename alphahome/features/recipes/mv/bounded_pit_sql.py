@@ -54,6 +54,7 @@ def etf_event_timeline_sql(sql):
         merged AS (
             SELECT s.ts_code,s.trade_date,s.list_date,s.fd_share,n.unit_nav,
                    s.fd_share*n.unit_nav/10000 AS aum,
+                   LAG(s.trade_date) OVER(PARTITION BY s.ts_code ORDER BY s.trade_date) AS prev_share_date,
                    LAG(s.fd_share) OVER(PARTITION BY s.ts_code ORDER BY s.trade_date) AS prev_share,
                    LAG(s.fd_share*n.unit_nav/10000) OVER(PARTITION BY s.ts_code ORDER BY s.trade_date) AS prev_aum
             FROM shares s LEFT JOIN visible_nav v ON v.ts_code=s.ts_code AND v.event_date=s.trade_date

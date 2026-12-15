@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 from zoneinfo import ZoneInfo
 
+from ...common.collection_receipt import terminal_receipt_missing
 from ...common.logging_utils import get_logger
 from ...common.run_models import fingerprint
 from ...common.task_system import UnifiedTaskFactory
@@ -757,8 +758,20 @@ async def _run_collection(
     cancelled = stop_event.is_set() or any(
         result.get("status") == "cancelled" for result in updater.last_results
     )
+    missing = terminal_receipt_missing(updater)
+    status = "success" if success else "error"
+    if cancelled:
+        status = "cancelled"
+    elif success and missing:
+        status = "partial_success"
     return {
-        "status": "cancelled" if cancelled else "success" if success else "error",
+        "status": status,
+        "collection_success": success,
+        "receipt_recorded": updater.receipt_recorded,
+        "receipt_error": updater.receipt_error,
+        "error_message": (
+            "采集已完成，但终态回执未保存，请先核对入库结果" if success and missing else None
+        ),
         "total": updater.stats["total_tasks"],
         "success_count": updater.stats["successful_tasks"],
         "fail_count": updater.stats["failed_tasks"],
@@ -1007,6 +1020,7 @@ async def handle_run_daily_update(
     _stop_event = asyncio.Event()
     started = datetime.now(SHANGHAI)
     completed_groups = 0
+    cancelled_groups = 0
     failed_groups = 0
     failed_domains: Dict[str, str] = {}
     try:
@@ -1030,6 +1044,7 @@ async def handle_run_daily_update(
                 continue
             if _stop_event.is_set():
                 group["status"] = "cancelled"
+                cancelled_groups += 1
                 group["action"] = "收到停止信号，未启动"
                 _send("DAILY_UPDATE_STAGE_UPDATE", group)
                 continue
@@ -1060,8 +1075,12 @@ async def handle_run_daily_update(
                     completed_groups += 1
                 elif result.get("status") == "cancelled":
                     group["status"] = "cancelled"
+                    cancelled_groups += 1
+                    failed_domains[group["key"]] = group["label"]
                 else:
-                    group["status"] = "error"
+                    group["status"] = (
+                        "partial_success" if result.get("status") == "partial_success" else "error"
+                    )
                     failed_groups += 1
                     failed_domains[group["key"]] = group["label"]
                 group["action"] = _format_result(group, result)
@@ -1077,7 +1096,7 @@ async def handle_run_daily_update(
         stopped = _stop_event.is_set()
         overall = (
             "cancelled"
-            if stopped
+            if stopped or cancelled_groups
             else (
                 "partial_success"
                 if failed_groups and completed_groups
@@ -1090,6 +1109,7 @@ async def handle_run_daily_update(
             "finished_at": datetime.now(SHANGHAI).isoformat(),
             "completed_groups": completed_groups,
             "failed_groups": failed_groups,
+            "cancelled_groups": cancelled_groups,
             "policy_hash": _cached_plan["policy_hash"],
             "plan": _cached_plan,
         }

@@ -477,7 +477,7 @@ def _print_range_summary(
 
 
 def _script_path(factor_type: str, mode: str) -> Path:
-    root = Path.cwd()
+    root = Path(__file__).resolve().parents[3]
     factor_type = factor_type.lower()
     if mode == "year":
         filename = f"{factor_type}_factor_parallel_by_year.py"
@@ -496,9 +496,13 @@ def _script_path(factor_type: str, mode: str) -> Path:
 
 
 def _start_worker(script: Path, args: Sequence[str], title: str) -> None:
+    if not script.is_file():
+        raise FileNotFoundError(script)
+    root = script.parents[4]
     command = [sys.executable, str(script), *args]
     if os.name == "nt":
         cmd_line = subprocess.list2cmdline(command)
-        os.system(f'start "{title}" cmd /k "cd /d {Path.cwd()} && {cmd_line}"')
+        if os.system(f'start "{title}" /D "{root}" cmd /k "{cmd_line}"'):
+            raise RuntimeError(f"Could not start {title}")
         return
-    subprocess.Popen(command, cwd=Path.cwd())
+    subprocess.Popen(command, cwd=root)

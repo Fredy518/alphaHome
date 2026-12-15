@@ -49,6 +49,7 @@ include = ["alphahome", "alphahome.*"]
 # exclude = ["tests*"] # 如果您有测试目录，可以排除
 
 [tool.setuptools.package-data]
+"alphahome.pit" = ["database/*.sql", "database/migrations/*.sql"]
 "*" = ["cards/*.yaml"]
 "alphahome.fetchers.sources.wind" = ["*.ps1"]
 "alphahome.curation.offfund" = ["config/**/*.json", "schema.sql"]

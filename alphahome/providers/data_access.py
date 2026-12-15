@@ -201,33 +201,31 @@ class AlphaDataTool:
         Returns:
             包含指数权重数据的 DataFrame
         """
+        if symbols is not None and not symbols:
+            return pd.DataFrame(columns=["index_code", "con_code", "trade_date", "weight"])
         table_name = self._get_index_table()
-        
-        if monthly:
-            # 月末数据查询（简化版本）
-            query = f"""
-            SELECT DISTINCT
-                index_code, con_code, trade_date, weight
-            FROM {table_name}
-            WHERE index_code = %s
-                AND trade_date >= %s
-                AND trade_date <= %s
-                AND EXTRACT(day FROM trade_date + INTERVAL '1 day') = 1
-            ORDER BY trade_date, con_code
-            """
-        else:
-            # 全部数据查询
-            query = f"""
+        # Choose one snapshot for the whole index before filtering constituents.
+        # A partial month ends at the latest snapshot inside the requested range.
+        month_filter = "trade_date = month_last" if monthly else "TRUE"
+        snapshot = (
+            ", MAX(trade_date) OVER (PARTITION BY index_code, DATE_TRUNC('month', trade_date)) AS month_last"
+            if monthly else ""
+        )
+        query = f"""
+            WITH snapshots AS (
+                SELECT index_code, con_code, trade_date, weight {snapshot}
+                FROM {table_name}
+                WHERE index_code = %s AND trade_date BETWEEN %s AND %s
+            )
             SELECT index_code, con_code, trade_date, weight
-            FROM {table_name}
-            WHERE index_code = %s
-                AND trade_date >= %s
-                AND trade_date <= %s
-            ORDER BY trade_date, con_code
-            """
-        
+            FROM snapshots WHERE {month_filter}
+        """
+        params = (index_code, str(start_date), str(end_date))
+        if symbols is not None:
+            query += " AND con_code = ANY(%s)"
+            params += (list(symbols),)
+        query += " ORDER BY trade_date, con_code"
         try:
-            params = (index_code, str(start_date), str(end_date))
             result = self.db_manager.fetch_sync(query, params)
             df = pd.DataFrame(result)
             
@@ -386,7 +384,7 @@ class AlphaDataTool:
         """
         query = """
         SELECT cal_date, is_open, pretrade_date
-        FROM tushare.trade_cal
+        FROM rawdata.others_calendar
         WHERE exchange = %s
             AND cal_date >= %s
             AND cal_date <= %s
@@ -491,7 +489,19 @@ class AlphaDataTool:
         cutoff=pd.Timestamp(as_of_date).date()
         column=dates[feature]
         operator='<' if column=='ann_date' else '<='
-        query=f'SELECT * FROM features.mv_{feature} WHERE {column} {operator} %s'
+        projection = "*"
+        if feature == "fund_holdings_quarterly":
+            # LEAD sees only rows that survive the announcement cutoff. Never
+            # expose the end of an interval learned from a future disclosure.
+            projection = """
+                ts_code, end_date, ann_date, query_start_date,
+                COALESCE(LEAD(ann_date) OVER (PARTITION BY ts_code ORDER BY ann_date) - 1,
+                         DATE '2099-12-31') AS query_end_date,
+                fund_count, fund_count_chg, total_holding_value, holding_value_chg,
+                total_holding_shares, avg_fund_ratio, max_fund_ratio, fund_count_pctl,
+                fund_count_pctl_sample_count, crowd_signal, _source_table
+            """
+        query=f'SELECT {projection} FROM features.mv_{feature} WHERE {column} {operator} %s'
         params=[cutoff]
         if symbols:
             query+=' AND ts_code=ANY(%s)';params.append(list(symbols))

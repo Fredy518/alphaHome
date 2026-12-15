@@ -140,7 +140,7 @@ class FactorRepairService:
                 cutoff,
                 requested_start_date=REPAIR_WINDOW_START,
                 requested_end_date=cutoff,
-                formula_versions={"factor_p": "v2.0", "factor_g": "v1.1"},
+                formula_versions={"factor_p": "v2.0", "factor_g": GFactorCalculator.FORMULA_VERSION},
                 config={"repair_id": str(repair_id), "shadow_compare_p": True},
                 details={"repair_id": str(repair_id)},
             )
@@ -677,7 +677,7 @@ class FactorRepairService:
             config={
                 "factor_run_id": str(run_id),
                 "factor_task_name": "factor_g",
-                "formula_version": "v1.1",
+                "formula_version": GFactorCalculator.FORMULA_VERSION,
                 "factor_writer_db_manager": self.db,
             },
         )

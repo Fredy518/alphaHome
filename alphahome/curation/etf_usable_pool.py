@@ -61,6 +61,7 @@ SOURCE_SQL = """
     FROM fund_pool_on.etf_candidate_master_current c
     LEFT JOIN features.exchange_fund_product_facts_current f USING (fund_code)
     LEFT JOIN rawdata.fund_etf_basic e ON e.ts_code=c.fund_code
+                                      AND f.product_type IS DISTINCT FROM 'LOF'
     LEFT JOIN rawdata.fund_basic b ON b.ts_code=c.fund_code
     LEFT JOIN fund_pool_on.etf_candidate_ai_decision d
       ON d.ai_run_id=c.ai_run_id AND d.fund_code=c.fund_code
@@ -161,6 +162,7 @@ SELECT h.*, coalesce(v.source_unchanged AND cardinality(c.dates)=3
     AND h.facts_as_of BETWEEN c.dates[1] AND (current_timestamp AT TIME ZONE 'Asia/Shanghai')::date
     AND (h.product_facts->>'price_date')::date >= c.dates[1]
     AND (h.product_facts->>'nav_date')::date >= c.dates[3]
+    AND (h.product_facts->>'nav_ann_date')::date BETWEEN (h.product_facts->>'nav_date')::date AND h.facts_as_of
     AND CASE WHEN h.product_facts->>'product_type'='LOF' THEN
         (h.product_facts->>'aum_date')::date >= c.dates[1]-183
         AND (h.product_facts->>'aum_known_date')::date <= h.facts_as_of
@@ -195,6 +197,7 @@ RETURNS SETOF fund_pool_on.etf_usable_pool_history LANGUAGE sql STABLE AS $body$
     AND h.facts_as_of BETWEEN cal.dates[1] AND (p_available_at AT TIME ZONE 'Asia/Shanghai')::date
     AND (h.product_facts->>'price_date')::date >= cal.dates[1]
     AND (h.product_facts->>'nav_date')::date >= cal.dates[3]
+    AND (h.product_facts->>'nav_ann_date')::date BETWEEN (h.product_facts->>'nav_date')::date AND h.facts_as_of
     AND CASE WHEN h.product_facts->>'product_type'='LOF' THEN
         (h.product_facts->>'aum_date')::date >= cal.dates[1]-183
         AND (h.product_facts->>'aum_known_date')::date <= h.facts_as_of

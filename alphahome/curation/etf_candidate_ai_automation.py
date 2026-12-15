@@ -136,6 +136,7 @@ PROMPT_FACT_FIELDS = (
     "status",
     "price_date",
     "nav_date",
+    "nav_ann_date",
     "share_date",
     "aum_100m",
     "amount_20d_100m",
@@ -388,6 +389,12 @@ def _fact_quality_issues(
             issues.append(f"{field}_stale")
         elif value > facts_as_of:
             issues.append(f"{field}_after_as_of")
+    nav_date = _iso_date(fact.get("nav_date"))
+    announced = _iso_date(fact.get("nav_ann_date"))
+    if not announced:
+        issues.append("nav_ann_date_missing")
+    elif announced > facts_as_of or (nav_date and announced < nav_date):
+        issues.append("nav_not_known_as_of")
     if is_lof:
         from .exchange_fund_sources import LOF_MAX_AUM_AGE_DAYS
 

@@ -35,6 +35,7 @@ def source(
             "amount_20d_days": 20,
             "price_date": "2026-09-28",
             "nav_date": "2026-09-28",
+            "nav_ann_date": "2026-09-28",
             "share_date": "2026-09-24",
             "age_months": 36,
             "aum_100m": 10,

@@ -126,9 +126,9 @@ def validate_public_inputs(
         raise ValueError(
             "financial_pit_rebuild_required: missing disclosure provenance"
         )
-    if not frame["pit_contract_version"].eq(FINANCIAL_PIT_CONTRACT).all():
+    if not frame["pit_contract_version"].eq(FINANCIAL_PIT_CONTRACT).fillna(False).all():
         raise ValueError("financial_pit_rebuild_required: unverified legacy versions")
-    if not frame["availability_basis"].eq(PUBLIC_AVAILABILITY_BASIS).all():
+    if not frame["availability_basis"].eq(PUBLIC_AVAILABILITY_BASIS).fillna(False).all():
         raise ValueError("Unsupported financial availability basis")
     dates = pd.to_datetime(frame[available_column], errors="coerce")
     if dates.isna().any() or dates.gt(pd.Timestamp(as_of_date)).any():

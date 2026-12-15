@@ -448,38 +448,38 @@ class BaseTask(ABC):
                 validation_data = data[valid_mask] if validation_mode == "filter" and valid_mask is not None else data
                 validation_result = validator(validation_data) # type: ignore
 
-                if isinstance(validation_result, pd.Series) and validation_result.dtype == bool:
-                    if not validation_result.all():
-                        failed_count = (~validation_result).sum()
-                        failed_percentage = (failed_count / len(validation_data)) * 100 if len(validation_data) > 0 else 0
-
-                        self.logger.warning(
-                            f"  - 验证失败: \"{validator_name}\"，"
-                            f"失败行数: {failed_count}/{len(validation_data)} ({failed_percentage:.2f}%)"
-                        )
-                        failed_validation_details[validator_name] = f"{failed_count}行失败"
-                        validation_passed = False
-
-                        # 在过滤模式下更新掩码
-                        if validation_mode == "filter" and valid_mask is not None:
-                            # 需要将validation_result对齐到原始数据的索引
-                            aligned_result = pd.Series(True, index=data.index)
-                            aligned_result.loc[validation_data.index] = validation_result
-                            valid_mask &= aligned_result
-
-                elif isinstance(validation_result, bool) and not validation_result:
-                    self.logger.warning(f"  - 验证失败: \"{validator_name}\" (返回False，影响整批数据)")
-                    failed_validation_details[validator_name] = "整批失败"
-                    validation_passed = False
-
-                    # 在过滤模式下，整批失败意味着所有数据都无效
-                    if validation_mode == "filter" and valid_mask is not None:
+                if isinstance(validation_result, pd.Series):
+                    if not pd.api.types.is_bool_dtype(validation_result.dtype):
+                        raise TypeError("校验结果必须是布尔序列")
+                    if not validation_result.index.equals(validation_data.index):
+                        raise ValueError("校验结果索引必须与输入完全一致")
+                    # The input may have repeated labels. Match by position only
+                    # after checking the entire index, and treat unknown as failed.
+                    passed = validation_result.to_numpy(dtype=bool, na_value=False)
+                    failed_count = int((~passed).sum())
+                    if not failed_count:
+                        continue
+                    detail = f"{failed_count}行失败"
+                    if valid_mask is not None:
+                        valid_mask.iloc[np.flatnonzero(valid_mask.to_numpy())] = passed
+                elif isinstance(validation_result, (bool, np.bool_)):
+                    if validation_result:
+                        continue
+                    detail = "整批失败"
+                    if valid_mask is not None:
                         valid_mask[:] = False
+                else:
+                    raise TypeError(f"无法识别的校验返回类型 {type(validation_result).__name__}")
 
+                self.logger.warning('验证失败 "%s" %s', validator_name, detail)
+                failed_validation_details[validator_name] = detail
+                validation_passed = False
             except Exception as e:
-                self.logger.error(f"  - 执行验证器 \"{validator_name}\" 时发生错误: {e}", exc_info=True)
+                self.logger.error(f'执行验证器 "{validator_name}" 时发生错误: {e}', exc_info=True)
                 failed_validation_details[validator_name] = "执行错误"
                 validation_passed = False
+                if valid_mask is not None:
+                    valid_mask[:] = False
 
         # 根据验证模式处理结果
         if validation_mode == "filter" and valid_mask is not None:

@@ -42,12 +42,16 @@ def test_bounded_nav_preserves_delayed_old_announcements_and_missing_windows(iso
     try:
         with c.cursor() as cur:
             schemas(cur,['tushare.fund_etf_basic','tushare.fund_nav','tushare.fund_share'])
+            cur.execute("""
+                CREATE TABLE tushare.fund_basic(ts_code text PRIMARY KEY, status text, due_date date, delist_date date);
+                CREATE TABLE tushare.others_calendar(exchange text, cal_date date, is_open integer)
+            """)
             cur.execute('CREATE TABLE tushare.fund_etf_basic(ts_code text PRIMARY KEY,index_code text,name text,list_date date,status text,found_date date)')
             cur.execute('CREATE TABLE tushare.fund_nav(ts_code text,nav_date date,ann_date date,unit_nav numeric,PRIMARY KEY(ts_code,nav_date))')
             cur.execute('CREATE TABLE tushare.fund_share(ts_code text,trade_date date,fd_share numeric,PRIMARY KEY(ts_code,trade_date))')
-            cur.execute("INSERT INTO tushare.fund_etf_basic VALUES('F1','000016.SH','F1','2024-01-01','D','2024-01-01'),('F2','000300.SH','F2','2024-01-05','L','2024-01-01'),('F3','OTHER','F3','2024-01-01','L',NULL)")
-            nav=[(f'F{f}',date(2024,1,1)+timedelta(days=k),None if k%13==0 else date(2024,1,1)+timedelta(days=k+(15 if k%5==0 else -2 if k%7==0 else 1)),None if k%11==0 else -1 if k%17==0 else Decimal(100+k)/100) for f in (1,2,3) for k in range(65)]
-            shares=[(f'F{f}',date(2024,1,1)+timedelta(days=k),None if k%11==0 else 0 if k%17==0 else 100+k) for f in (1,2,3) for k in range(65)]
+            cur.execute("INSERT INTO tushare.fund_etf_basic VALUES('510001.SH','000016.SH','510001.SH','2024-01-01','D','2024-01-01'),('510002.SH','000300.SH','510002.SH','2024-01-05','L','2024-01-01'),('510003.SH','OTHER','510003.SH','2024-01-01','L',NULL)")
+            nav=[(f'51000{f}.SH',date(2024,1,1)+timedelta(days=k),None if k%13==0 else date(2024,1,1)+timedelta(days=k+(15 if k%5==0 else -2 if k%7==0 else 1)),None if k%11==0 else -1 if k%17==0 else Decimal(100+k)/100) for f in (1,2,3) for k in range(65)]
+            shares=[(f'51000{f}.SH',date(2024,1,1)+timedelta(days=k),None if k%11==0 else 0 if k%17==0 else 100+k) for f in (1,2,3) for k in range(65)]
             execute_values(cur,'INSERT INTO tushare.fund_nav VALUES %s',nav);execute_values(cur,'INSERT INTO tushare.fund_share VALUES %s',shares)
             recipe=ETFFlowDailyMV();compare(cur,recipe.create_sql,recipe.get_create_sql())
     finally:c.rollback();c.close()
@@ -89,12 +93,16 @@ def test_etf_listing_flow_uses_real_post_inception_seed_and_never_invents_one(is
     try:
         with c.cursor() as cur:
             schemas(cur,['tushare.fund_etf_basic','tushare.fund_nav','tushare.fund_share'])
+            cur.execute("""
+                CREATE TABLE tushare.fund_basic(ts_code text PRIMARY KEY, status text, due_date date, delist_date date);
+                CREATE TABLE tushare.others_calendar(exchange text, cal_date date, is_open integer)
+            """)
             cur.execute('CREATE TABLE tushare.fund_etf_basic(ts_code text PRIMARY KEY,index_code text,name text,list_date date,status text,found_date date)')
             cur.execute('CREATE TABLE tushare.fund_nav(ts_code text,nav_date date,ann_date date,unit_nav numeric,PRIMARY KEY(ts_code,nav_date))')
             cur.execute('CREATE TABLE tushare.fund_share(ts_code text,trade_date date,fd_share numeric,PRIMARY KEY(ts_code,trade_date))')
-            cur.execute("INSERT INTO tushare.fund_etf_basic VALUES('A','000300.SH','A','2024-01-03','L','2024-01-01'),('B','000300.SH','B','2024-01-15','L','2024-01-10'),('C','000300.SH','C','2024-01-16','L',NULL)")
-            cur.execute("INSERT INTO tushare.fund_nav VALUES('A','2024-01-02','2024-01-02',2),('B','2024-01-14','2024-01-14',1),('C','2024-01-15','2024-01-15',1)")
-            cur.execute("INSERT INTO tushare.fund_share VALUES('A','2023-12-31',999),('A','2024-01-02',200),('A','2024-01-03',140),('B','2024-01-09',500),('B','2024-01-15',400),('C','2024-01-15',300),('C','2024-01-16',200)")
+            cur.execute("INSERT INTO tushare.fund_etf_basic VALUES('510001.SH','000300.SH','510001.SH','2024-01-03','L','2024-01-01'),('510002.SH','000300.SH','510002.SH','2024-01-15','L','2024-01-10'),('510003.SH','000300.SH','510003.SH','2024-01-16','L',NULL)")
+            cur.execute("INSERT INTO tushare.fund_nav VALUES('510001.SH','2024-01-02','2024-01-02',2),('510002.SH','2024-01-14','2024-01-14',1),('510003.SH','2024-01-15','2024-01-15',1)")
+            cur.execute("INSERT INTO tushare.fund_share VALUES('510001.SH','2023-12-31',999),('510001.SH','2024-01-02',200),('510001.SH','2024-01-03',140),('510002.SH','2024-01-09',500),('510002.SH','2024-01-15',400),('510003.SH','2024-01-15',300),('510003.SH','2024-01-16',200)")
             recipe=ETFFlowDailyMV()
             compare(cur,recipe.create_sql,recipe.get_create_sql())
             cur.execute('SELECT trade_date,total_net_flow,etf_count FROM ('+query(recipe.get_create_sql())+') result ORDER BY trade_date')

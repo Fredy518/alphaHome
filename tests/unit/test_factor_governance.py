@@ -78,7 +78,7 @@ def test_factor_task_contracts_are_discoverable_and_dependency_aware():
         "pit_financial_indicators",
         "pit_industry_classification",
     )
-    assert g_contract.formula_version == "v1.1"
+    assert g_contract.formula_version == "v1.2"
     assert g_contract.dependencies == ("factor_p",)
     assert g_contract.history_lookback_days == 730
 

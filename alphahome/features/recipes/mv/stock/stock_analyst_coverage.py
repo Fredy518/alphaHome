@@ -16,22 +16,23 @@ class StockAnalystCoverageMV(BaseFeatureView):
     description = "分析师覆盖数、评级分布、目标价预期"
     source_tables = ["rawdata.stock_report_rc"]
     refresh_strategy = "full"
+    required_definition_marker = "report_events_90d"
 
     create_sql = """
         CREATE MATERIALIZED VIEW features.mv_stock_analyst_coverage AS
-        WITH report_90d AS (
-            -- 近 90 天研报
-            SELECT
-                ts_code,
-                report_date,
-                org_name,
-                author_name,
-                classify,           -- 评级（买入/增持/中性/减持/卖出）
-                tp AS target_price, -- 目标价
-                eps,                -- 预测 EPS
-                pe                  -- 预测 PE
+        WITH report_events_90d AS (
+            -- One research event can contain several annual forecasts. Avoid
+            -- counting its recommendation or target price once per horizon.
+            SELECT ts_code, report_date, org_name, author_name, report_title,
+                   (ARRAY_AGG(NULLIF(BTRIM(rating), '') ORDER BY quarter)
+                       FILTER (WHERE NULLIF(BTRIM(rating), '') IS NOT NULL))[1] AS rating,
+                   (ARRAY_AGG(tp ORDER BY quarter) FILTER (WHERE tp > 0))[1] AS target_price,
+                   MAX(eps) FILTER (
+                       WHERE quarter = TO_CHAR(CURRENT_DATE, 'YYYY') || 'Q4'
+                   ) AS eps
             FROM rawdata.stock_report_rc
-            WHERE report_date >= CURRENT_DATE - INTERVAL '90 days'
+            WHERE report_date BETWEEN CURRENT_DATE - 89 AND CURRENT_DATE
+            GROUP BY ts_code, report_date, org_name, author_name, report_title
         ),
         coverage_stats AS (
             SELECT
@@ -41,20 +42,20 @@ class StockAnalystCoverageMV(BaseFeatureView):
                 COUNT(DISTINCT author_name) AS analyst_count,       -- 分析师数
                 COUNT(*) AS report_count_90d,                       -- 研报数量
                 -- 评级分布
-                COUNT(*) FILTER (WHERE classify IN ('买入', '强烈推荐')) AS buy_count,
-                COUNT(*) FILTER (WHERE classify IN ('增持', '推荐')) AS outperform_count,
-                COUNT(*) FILTER (WHERE classify IN ('中性', '持有')) AS neutral_count,
-                COUNT(*) FILTER (WHERE classify IN ('减持', '卖出', '回避')) AS underperform_count,
+                COUNT(*) FILTER (WHERE rating IN ('买入', '强烈推荐')) AS buy_count,
+                COUNT(*) FILTER (WHERE rating IN ('增持', '推荐')) AS outperform_count,
+                COUNT(*) FILTER (WHERE rating IN ('中性', '持有')) AS neutral_count,
+                COUNT(*) FILTER (WHERE rating IN ('减持', '卖出', '回避')) AS underperform_count,
                 -- 目标价一致预期
                 AVG(target_price) FILTER (WHERE target_price > 0) AS target_price_avg,
                 STDDEV(target_price) FILTER (WHERE target_price > 0) AS target_price_std,
                 MIN(target_price) FILTER (WHERE target_price > 0) AS target_price_min,
                 MAX(target_price) FILTER (WHERE target_price > 0) AS target_price_max,
-                -- EPS 一致预期
+                -- 仅使用当前自然年度 Q4 全年 EPS
                 AVG(eps) FILTER (WHERE eps IS NOT NULL) AS eps_consensus,
                 -- 最新研报日期
                 MAX(report_date) AS latest_report_date
-            FROM report_90d
+            FROM report_events_90d
             GROUP BY ts_code
         )
         SELECT
@@ -91,7 +92,8 @@ class StockAnalystCoverageMV(BaseFeatureView):
             -- 血缘字段
             'rawdata.stock_report_rc' AS _source_table,
             NOW() AS _processed_at,
-            CURRENT_DATE AS _data_version
+            CURRENT_DATE AS _data_version,
+            EXTRACT(YEAR FROM CURRENT_DATE)::integer AS eps_forecast_year
         FROM coverage_stats
     """
 

@@ -306,7 +306,17 @@ def assess_run_manifest(
     status_counts = manifest.get("status_counts")
     if not isinstance(status_counts, Mapping) or not status_counts:
         raise FundposProductionError("Run manifest has no status_counts")
-    total = sum(int(value) for value in status_counts.values())
+    if set(status_counts) - {"ok", "degraded", "unavailable"} or any(
+        type(count) is not int or count < 0 for count in status_counts.values()
+    ):
+        raise FundposProductionError("Run manifest has invalid status_counts")
+    total = sum(status_counts.values())
+    if not total:
+        raise FundposProductionError("Run manifest has no products")
+    if not manifest.get("valuation_date") or not manifest.get("information_cutoff"):
+        raise FundposProductionError(
+            "Run manifest lacks valuation date or information cutoff"
+        )
     scope_audit = manifest.get("frozen_scope_audit")
     frozen_count = total
     if scope_audit is not None:
@@ -343,17 +353,21 @@ def assess_run_manifest(
             f"{family} run was not produced by the frozen revision"
         )
     unavailable = int(status_counts.get("unavailable", 0))
-    available = total - unavailable
+    available = status_counts.get("ok", 0) + status_counts.get("degraded", 0)
     reason_counts = manifest.get("reason_counts", {})
-    if not isinstance(reason_counts, Mapping):
-        raise FundposProductionError("Run manifest reason_counts must be an object")
+    if not isinstance(reason_counts, Mapping) or any(
+        type(count) is not int or count < 0 for count in reason_counts.values()
+    ):
+        raise FundposProductionError("Run manifest reason_counts must map reasons to nonnegative integers")
     not_applicable = sum(
         int(reason_counts.get(reason, 0)) for reason in non_applicable_reasons
     )
     if not_applicable > unavailable:
         raise FundposProductionError("Non-applicable count exceeds unavailable count")
     applicable_total = total - not_applicable
-    coverage = available / applicable_total if applicable_total else 0.0
+    if not applicable_total:
+        raise FundposProductionError("Run manifest has no applicable products")
+    coverage = available / applicable_total
     raw_coverage = available / total if total else 0.0
     if coverage + 1e-12 < minimum_count_coverage:
         raise FundposProductionError(
@@ -367,10 +381,6 @@ def assess_run_manifest(
     ):
         raise FundposProductionError(
             "Production input must be a read-only AlphaDB snapshot"
-        )
-    if not manifest.get("valuation_date") or not manifest.get("information_cutoff"):
-        raise FundposProductionError(
-            "Run manifest lacks valuation date or information cutoff"
         )
     return {
         "valuation_date": str(manifest["valuation_date"]),

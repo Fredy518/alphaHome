@@ -40,6 +40,7 @@ class IndexFeaturesDailyMV(BaseFeatureView):
         "akshare.macro_bond_rate",
     ]
     refresh_strategy = "full"
+    required_definition_marker = "cn_10y_date"
 
     create_sql = """
         CREATE MATERIALIZED VIEW features.mv_index_features_daily AS
@@ -165,9 +166,9 @@ class IndexFeaturesDailyMV(BaseFeatureView):
                 v.pb_pctl_10y,
                 v.pb_pctl_1y,
                 -- ERP
-                b.cn_10y_yield,
+                b.cn_10y_yield, b.cn_10y_date,
                 CASE WHEN v.pe_ttm > 0 
-                     THEN (1.0 / v.pe_ttm) - (COALESCE(b.cn_10y_yield, 0) / 100.0)
+                     THEN (1.0 / v.pe_ttm) - (b.cn_10y_yield / 100.0)
                      ELSE NULL 
                 END AS erp,
                 -- 波动率
@@ -178,7 +179,7 @@ class IndexFeaturesDailyMV(BaseFeatureView):
             FROM valuation v
             -- 使用 as-of join：将最近一个 <= trade_date 的 10Y 国债收益率对齐到交易日
             LEFT JOIN LATERAL (
-                SELECT b."yield" AS cn_10y_yield
+                SELECT b."yield" AS cn_10y_yield, b.date AS cn_10y_date
                 FROM akshare.macro_bond_rate b
                 WHERE b.country = 'CN'
                   AND b.term = '10y'
@@ -210,7 +211,8 @@ class IndexFeaturesDailyMV(BaseFeatureView):
             -- 血缘
             'tushare.index_dailybasic,tushare.index_factor_pro,akshare.macro_bond_rate' AS _source_table,
             NOW() AS _processed_at,
-            CURRENT_DATE AS _data_version
+            CURRENT_DATE AS _data_version,
+            cn_10y_date
         FROM combined
         ORDER BY trade_date, ts_code
         WITH NO DATA

@@ -21,10 +21,13 @@ class ETFProductFactsCurrentMV(BaseFeatureView):
         "rawdata.fund_etf_basic",
         "rawdata.fund_basic",
         "rawdata.fund_daily",
+        "rawdata.fund_candidate_daily_quote",
         "rawdata.fund_nav",
         "rawdata.fund_share",
     ]
     refresh_strategy = "full"
+    required_definition_marker = "fund_candidate_daily_quote"
+    required_definition_fragments = ("announced_nav_dedup",)
     quality_checks = {
         "grain": "one row per listed ETF",
         "required_keys": ["fund_code", "as_of_date"],
@@ -68,10 +71,11 @@ class ETFProductFactsCurrentMV(BaseFeatureView):
                 d.trade_date,
                 d.close,
                 d.amount,
+                d.source,
                 ROW_NUMBER() OVER (
                     PARTITION BY d.ts_code ORDER BY d.trade_date DESC
                 ) AS recency_rank
-            FROM rawdata.fund_daily d
+            FROM rawdata.fund_candidate_daily_quote d
             JOIN etf_basic e ON e.fund_code = d.ts_code
             CROSS JOIN cutoff c
             WHERE d.trade_date <= c.as_of_date
@@ -85,12 +89,13 @@ class ETFProductFactsCurrentMV(BaseFeatureView):
                 AVG(amount) FILTER (
                     WHERE recency_rank <= 20 AND amount IS NOT NULL
                 ) / 100000.0 AS amount_20d_100m,
-                COUNT(amount) FILTER (WHERE recency_rank <= 20) AS amount_20d_days
+                COUNT(amount) FILTER (WHERE recency_rank <= 20) AS amount_20d_days,
+                BOOL_OR(source = 'wind') AS has_wind_quote
             FROM daily_ranked
             WHERE recency_rank <= 20
             GROUP BY fund_code
         ),
-        nav_dedup AS (
+        announced_nav_dedup AS (
             SELECT DISTINCT ON (n.ts_code, n.nav_date)
                 n.ts_code AS fund_code,
                 n.nav_date,
@@ -103,6 +108,7 @@ class ETFProductFactsCurrentMV(BaseFeatureView):
             JOIN etf_basic e ON e.fund_code = n.ts_code
             CROSS JOIN cutoff c
             WHERE n.nav_date <= c.as_of_date
+              AND n.ann_date BETWEEN n.nav_date AND c.as_of_date
               AND n.nav_date >= c.as_of_date - INTERVAL '180 days'
             ORDER BY n.ts_code, n.nav_date, n.ann_date DESC NULLS LAST,
                      n.update_time DESC NULLS LAST
@@ -115,7 +121,7 @@ class ETFProductFactsCurrentMV(BaseFeatureView):
                 n.unit_nav,
                 n.net_asset,
                 n.total_netasset
-            FROM nav_dedup n
+            FROM announced_nav_dedup n
             ORDER BY n.fund_code, n.nav_date DESC, n.ann_date DESC NULLS LAST
         ),
         latest_share AS (
@@ -140,7 +146,7 @@ class ETFProductFactsCurrentMV(BaseFeatureView):
                 ) AS matched_recency_rank
             FROM rawdata.fund_daily d
             JOIN etf_basic e ON e.fund_code = d.ts_code
-            JOIN nav_dedup n
+            JOIN announced_nav_dedup n
               ON n.fund_code = d.ts_code
              AND n.nav_date = d.trade_date
             CROSS JOIN cutoff c
@@ -203,16 +209,19 @@ class ETFProductFactsCurrentMV(BaseFeatureView):
                 1
             ) AS age_months,
             COALESCE(b.management_fee_pct, e.etf_management_fee_pct)
-                + COALESCE(b.custodian_fee_pct, 0) AS total_fee_pct,
+                + b.custodian_fee_pct AS total_fee_pct,
             p.mean_abs_premium_60d,
             p.premium_matched_days,
             p.premium_latest_match_date,
             (d.price_date IS NOT NULL
                 AND n.nav_date IS NOT NULL
                 AND s.share_date IS NOT NULL
+                AND COALESCE(b.management_fee_pct, e.etf_management_fee_pct) IS NOT NULL
+                AND b.custodian_fee_pct IS NOT NULL
                 AND d.amount_20d_days = 20) AS core_facts_complete,
             -- 血缘
-            'rawdata.fund_etf_basic,rawdata.fund_basic,rawdata.fund_daily,rawdata.fund_nav,rawdata.fund_share'
+            'rawdata.fund_etf_basic,rawdata.fund_basic,rawdata.fund_daily,rawdata.fund_nav,rawdata.fund_share' ||
+                CASE WHEN d.has_wind_quote THEN ',wind.fund_no_trade_daily' ELSE '' END
                 AS _source_table,
             NOW() AS _processed_at,
             c.as_of_date AS _data_version

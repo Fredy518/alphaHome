@@ -26,6 +26,10 @@ def test_conversion_survives_upgrade_and_regular_refresh(
     try:
         with conn.cursor() as cur:
             cur.execute("CREATE SCHEMA IF NOT EXISTS tushare; CREATE SCHEMA IF NOT EXISTS features")
+            cur.execute("""
+                CREATE TABLE tushare.fund_basic(ts_code text PRIMARY KEY, status text, due_date date, delist_date date);
+                CREATE TABLE tushare.others_calendar(exchange text, cal_date date, is_open integer)
+            """)
             cur.execute(
                 "CREATE TABLE tushare.fund_etf_basic(ts_code text PRIMARY KEY,index_code text,name text,list_date date,found_date date)"
             )
@@ -36,14 +40,14 @@ def test_conversion_survives_upgrade_and_regular_refresh(
                 "CREATE TABLE tushare.fund_share(ts_code text,trade_date date,fd_share numeric)"
             )
             cur.execute(
-                "INSERT INTO tushare.fund_etf_basic VALUES (%s,%s,'ETF',%s,%s),('peer',%s,'peer',%s,%s)",
+                "INSERT INTO tushare.fund_etf_basic VALUES (%s,%s,'ETF',%s,%s),('510999.SH',%s,'510999.SH',%s,%s)",
                 (code, index, day, day, index, day - timedelta(days=30), day - timedelta(days=30)),
             )
             cur.executemany(
                 "INSERT INTO tushare.fund_nav VALUES (%s,%s,%s,2)",
                 [
                     (stock, day - timedelta(days=40), day - timedelta(days=40))
-                    for stock in (code, "peer")
+                    for stock in (code, "510999.SH")
                 ],
             )
             cur.execute(
@@ -61,7 +65,7 @@ def test_conversion_survives_upgrade_and_regular_refresh(
                 ),
             )
             cur.executemany(
-                "INSERT INTO tushare.fund_share VALUES ('peer',%s,%s)",
+                "INSERT INTO tushare.fund_share VALUES ('510999.SH',%s,%s)",
                 [(day + timedelta(days=i), 100 + i) for i in range(-25, 2)],
             )
             cur.execute(
