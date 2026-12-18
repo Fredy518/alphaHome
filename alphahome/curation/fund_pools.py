@@ -73,6 +73,24 @@ def verify(url: str, run_date: date) -> dict:
         with conn.cursor() as q:
             q.execute("SELECT count(*) FROM fund_pool_on.etf_usable_pool_current")
             checks["on_current_nonempty"] = q.fetchone()[0] > 0
+            # A future monthly batch may already exist while the preceding
+            # published list is still in force. Check the actual member keys.
+            q.execute("""
+                WITH active AS (
+                    SELECT snapshot_id FROM fund_pool_on.etf_usable_pool_monthly_batch
+                    WHERE record_kind='OBSERVED' AND recorded_at<=now() AND effective_from<=now()
+                    ORDER BY effective_from DESC,maintenance_month DESC,recorded_at DESC,snapshot_id DESC LIMIT 1
+                ), expected AS (
+                    SELECT s.snapshot_id,s.fund_code FROM fund_pool_on.etf_usable_pool_monthly_snapshot s
+                    JOIN active USING(snapshot_id) WHERE selection_status IN ('PRIMARY','BACKUP','STANDALONE')
+                      AND (delist_date IS NULL OR (now() AT TIME ZONE 'Asia/Shanghai')::date<delist_date)
+                )
+                SELECT NOT EXISTS (SELECT FROM active) OR NOT EXISTS (
+                    SELECT FROM expected e FULL JOIN fund_pool_on.etf_usable_pool_monthly_current c
+                    USING(snapshot_id,fund_code) WHERE e.fund_code IS NULL OR c.fund_code IS NULL
+                )
+            """)
+            checks["monthly_current_matches_active_batch"] = q.fetchone()[0]
             q.execute("SELECT count(*) FROM fund_pool_off.pool_membership_current")
             checks["off_current_nonempty"] = q.fetchone()[0] > 0
             q.execute("SELECT count(*),bool_and(a.status='loaded' AND a.expected_row_count=a.loaded_row_count) "

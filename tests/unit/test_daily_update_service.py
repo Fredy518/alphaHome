@@ -269,8 +269,8 @@ async def test_candidate_monthly_group_is_due_after_day_five(monkeypatch):
     assert group["status"] == "ready"
     assert group["task_names"] == ["etf_candidate_ai_monthly"]
     assert group["depends_on"] == ["features"]
-    assert "模型目标 2" in group["action"]
-    assert "GLMS" in group["execution_mode"]
+    assert "评审目标 2" in group["action"]
+    assert "Codex" in group["execution_mode"]
 
 
 @pytest.mark.asyncio

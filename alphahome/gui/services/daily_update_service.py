@@ -290,7 +290,7 @@ async def _build_candidate_monthly_group(
         "label": "ETF/LOF候选池月度维护",
         "order": order,
         "task_count": 1,
-        "execution_mode": "AlphaHome 内部计算 + GLMS确认",
+        "execution_mode": "AlphaHome 内部计算 + Codex 文件评审",
         "schedule": "每月5日起检查；每月最多成功一次",
         "description": (
             "在产品事实刷新后重算候选快照；保护人工确认/拒绝，"
@@ -380,8 +380,10 @@ async def _build_candidate_monthly_group(
     new_count = int(preview.get("new_product_count") or 0)
     if preview_status == "ready_after_upstream_refresh":
         action = "上游刷新后重算门禁并执行月度维护"
+    elif preview_status == "awaiting_codex_review":
+        action = f"生成 Codex 评审包，待评 {target_count} 只（新增 {new_count} 只）"
     else:
-        action = f"月度维护待执行：模型目标 {target_count}，新产品 {new_count}"
+        action = f"月度维护待执行：评审目标 {target_count}，新产品 {new_count}"
     return {
         **common,
         "run_count": 1,
@@ -1079,7 +1081,7 @@ async def handle_run_daily_update(
                     failed_domains[group["key"]] = group["label"]
                 else:
                     group["status"] = (
-                        "partial_success" if result.get("status") == "partial_success" else "error"
+                        result["status"] if result.get("status") in {"awaiting_codex_review", "partial_success"} else "error"
                     )
                     failed_groups += 1
                     failed_domains[group["key"]] = group["label"]
@@ -1158,10 +1160,13 @@ def _format_result(group: Dict[str, Any], result: Dict[str, Any]) -> str:
         "skipped_already_succeeded": "本月已完成",
         "deferred_before_monthly_window": "未到月度窗口",
         "partial_success": "部分成功",
+        "awaiting_codex_review": "待 Codex 评审",
         "error": "失败",
         "cancelled": "已停止",
         "busy": "被占用",
     }.get(status, status)
+    if status == "awaiting_codex_review":
+        return f"待 Codex 评审，冻结清单见 {result.get('packet_path')}"
     error = result.get("error") or result.get("error_message")
     if error:
         return f"{status_label}：{str(error)[:180]}；策略跳过 {group['skip_count']}"

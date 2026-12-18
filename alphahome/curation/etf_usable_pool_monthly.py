@@ -151,6 +151,14 @@ LEFT JOIN LATERAL ({lof_aum_sql('c.fund_code','%(facts_cutoff)s','%(decision_dat
 ORDER BY c.fund_code
 """
 
+# The original scheduled end remains in the immutable monthly run plan.
+SYNC_OBSERVED_ENDS_SQL = """
+UPDATE fund_pool_on.etf_usable_pool_monthly_batch b SET effective_to=i.effective_to
+FROM fund_pool_on.etf_usable_pool_monthly_observed_intervals('infinity') i
+WHERE b.record_kind='OBSERVED' AND b.effective_from=i.effective_from
+  AND b.effective_to IS DISTINCT FROM i.effective_to;
+"""
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS fund_pool_on.lof_aum_report_evidence (
     fund_code text NOT NULL, report_date date NOT NULL, ann_date date NOT NULL,
@@ -204,6 +212,14 @@ ON fund_pool_on.etf_usable_pool_monthly_snapshot(snapshot_id,group_id,selection_
 WHERE selection_status IN ('PRIMARY','BACKUP');
 CREATE INDEX IF NOT EXISTS etf_usable_monthly_month
 ON fund_pool_on.etf_usable_pool_monthly_batch(maintenance_month,recorded_at DESC);
+CREATE OR REPLACE FUNCTION fund_pool_on.etf_usable_pool_monthly_observed_intervals(p_known_at timestamptz)
+RETURNS TABLE(effective_from timestamptz,effective_to timestamptz) LANGUAGE sql STABLE AS $body$
+    SELECT start_at,lead(start_at,1,'infinity'::timestamptz) OVER (ORDER BY start_at)
+    FROM (SELECT DISTINCT b.effective_from AS start_at
+          FROM fund_pool_on.etf_usable_pool_monthly_batch b
+          WHERE b.record_kind='OBSERVED' AND b.recorded_at<=p_known_at) starts;
+$body$;
+""" + SYNC_OBSERVED_ENDS_SQL + """
 CREATE OR REPLACE VIEW fund_pool_on.etf_usable_pool_monthly_history AS
 SELECT b.maintenance_month,b.facts_cutoff,b.decision_cutoff,b.scheduled_effective_at,
        b.effective_from,b.effective_to,b.recorded_at,b.record_kind,
@@ -218,37 +234,41 @@ JOIN (SELECT DISTINCT ON (maintenance_month) maintenance_month,snapshot_id
 CREATE OR REPLACE VIEW fund_pool_on.etf_usable_pool_monthly_membership AS
 SELECT * FROM fund_pool_on.etf_usable_pool_monthly_screening
 WHERE selection_status IN ('PRIMARY','BACKUP','STANDALONE');
-CREATE OR REPLACE VIEW fund_pool_on.etf_usable_pool_monthly_current AS
-SELECT * FROM fund_pool_on.etf_usable_pool_monthly_membership
-WHERE current_timestamp>=effective_from AND current_timestamp<effective_to
-  AND (delist_date IS NULL OR (current_timestamp AT TIME ZONE 'Asia/Shanghai')::date<delist_date);
+CREATE OR REPLACE FUNCTION fund_pool_on.etf_usable_pool_monthly_members_at(
+    p_effective_at timestamptz, p_known_at timestamptz, p_observed_only boolean)
+RETURNS SETOF fund_pool_on.etf_usable_pool_monthly_history LANGUAGE sql STABLE AS $body$
+    WITH versions AS (
+        SELECT DISTINCT ON (b.maintenance_month) b.*,
+               coalesce(i.effective_to,b.effective_to) AS known_end
+        FROM fund_pool_on.etf_usable_pool_monthly_batch b
+        LEFT JOIN fund_pool_on.etf_usable_pool_monthly_observed_intervals(p_known_at) i
+          ON b.record_kind='OBSERVED' AND i.effective_from=b.effective_from
+        WHERE b.recorded_at<=p_known_at AND (NOT p_observed_only OR b.record_kind='OBSERVED')
+          AND (b.record_kind<>'OBSERVED' OR b.effective_from<=p_effective_at)
+        ORDER BY b.maintenance_month,b.recorded_at DESC,b.snapshot_id DESC
+    ), active AS (
+        SELECT * FROM versions WHERE effective_from<=p_effective_at AND p_effective_at<known_end
+        ORDER BY maintenance_month DESC LIMIT 1
+    )
+    SELECT b.maintenance_month,b.facts_cutoff,b.decision_cutoff,b.scheduled_effective_at,
+           b.effective_from,b.known_end,b.recorded_at,b.record_kind,b.policy->>'version',s.*
+    FROM active b JOIN fund_pool_on.etf_usable_pool_monthly_snapshot s USING(snapshot_id)
+    WHERE s.selection_status IN ('PRIMARY','BACKUP','STANDALONE')
+      AND (s.delist_date IS NULL OR (p_effective_at AT TIME ZONE 'Asia/Shanghai')::date<s.delist_date);
+$body$;
 CREATE OR REPLACE FUNCTION fund_pool_on.etf_usable_pool_monthly_reconstructed_as_of(
     p_effective_at timestamptz, p_known_at timestamptz DEFAULT current_timestamp)
 RETURNS SETOF fund_pool_on.etf_usable_pool_monthly_history LANGUAGE sql STABLE AS $body$
-    WITH versions AS (
-        SELECT DISTINCT ON(maintenance_month) snapshot_id
-        FROM fund_pool_on.etf_usable_pool_monthly_batch
-        WHERE recorded_at<=p_known_at
-        ORDER BY maintenance_month,recorded_at DESC,snapshot_id DESC
-    )
-    SELECT h.* FROM fund_pool_on.etf_usable_pool_monthly_history h JOIN versions USING(snapshot_id)
-    WHERE h.effective_from<=p_effective_at AND p_effective_at<h.effective_to
-      AND h.selection_status IN ('PRIMARY','BACKUP','STANDALONE')
-      AND (h.delist_date IS NULL OR (p_effective_at AT TIME ZONE 'Asia/Shanghai')::date<h.delist_date);
+    SELECT * FROM fund_pool_on.etf_usable_pool_monthly_members_at(p_effective_at,p_known_at,false);
 $body$;
 CREATE OR REPLACE FUNCTION fund_pool_on.etf_usable_pool_monthly_as_of(p_available_at timestamptz)
 RETURNS SETOF fund_pool_on.etf_usable_pool_monthly_history LANGUAGE sql STABLE AS $body$
-    WITH versions AS (
-        SELECT DISTINCT ON(maintenance_month) snapshot_id
-        FROM fund_pool_on.etf_usable_pool_monthly_batch
-        WHERE recorded_at<=p_available_at AND record_kind='OBSERVED'
-        ORDER BY maintenance_month,recorded_at DESC,snapshot_id DESC
-    )
-    SELECT h.* FROM fund_pool_on.etf_usable_pool_monthly_history h JOIN versions USING(snapshot_id)
-    WHERE h.effective_from<=p_available_at AND p_available_at<h.effective_to
-      AND h.selection_status IN ('PRIMARY','BACKUP','STANDALONE')
-      AND (h.delist_date IS NULL OR (p_available_at AT TIME ZONE 'Asia/Shanghai')::date<h.delist_date);
+    SELECT * FROM fund_pool_on.etf_usable_pool_monthly_members_at(p_available_at,p_available_at,true);
 $body$;
+CREATE OR REPLACE VIEW fund_pool_on.etf_usable_pool_monthly_current AS
+SELECT * FROM fund_pool_on.etf_usable_pool_monthly_members_at(current_timestamp,current_timestamp,
+    EXISTS (SELECT 1 FROM fund_pool_on.etf_usable_pool_monthly_batch
+            WHERE record_kind='OBSERVED' AND recorded_at<=current_timestamp AND effective_from<=current_timestamp));
 COMMENT ON VIEW fund_pool_on.etf_usable_pool_monthly_current IS
 '月度成员在有效区间内保持稳定；record_kind区分历史重建与实际维护；日常检查独立，不因新行情抹去月度成员';
 COMMENT ON FUNCTION fund_pool_on.etf_usable_pool_monthly_reconstructed_as_of(timestamptz,timestamptz) IS
@@ -520,6 +540,8 @@ def schema_plan(connection: Any) -> dict:
         )
         missing = [r[0] for r in q.fetchall()]
         for signature in (
+            "etf_usable_pool_monthly_observed_intervals(timestamptz)",
+            "etf_usable_pool_monthly_members_at(timestamptz,timestamptz,boolean)",
             "etf_usable_pool_monthly_as_of(timestamptz)",
             "etf_usable_pool_monthly_reconstructed_as_of(timestamptz,timestamptz)",
         ):
@@ -527,7 +549,7 @@ def schema_plan(connection: Any) -> dict:
             if q.fetchone()[0] is None:
                 missing.append(signature)
     payload = {
-        "migration": "20260929_etf_usable_pool_monthly_v1",
+        "migration": "20261201_etf_usable_pool_monthly_handoff",
         "sql_hash": sha256_json(SCHEMA_SQL),
         "missing_objects": missing,
     }
@@ -877,6 +899,8 @@ def execute_monthly_plan(
                     page_size=1000,
                 )
                 inserted += 1
+            if inserted and plan.payload["record_kind"] == "OBSERVED":
+                q.execute(SYNC_OBSERVED_ENDS_SQL)
         connection.commit()
         return {
             **plan.summary(),

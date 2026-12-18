@@ -19,6 +19,7 @@ STATUS_LABELS = {
     "skipped_policy": "按规则跳过",
     "blocked": "配置阻断",
     "running": "运行中",
+    "awaiting_codex_review": "待 Codex 评审",
     "success": "成功",
     "error": "失败",
     "partial_success": "部分成功",

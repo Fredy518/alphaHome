@@ -329,6 +329,41 @@ def _build_plan(db, run_date=date(2026, 9, 16), **kwargs):
     )
 
 
+@pytest.mark.parametrize("end,skipped", [("2026-09-14", True), ("2026-09-15", True), ("2026-09-16", False)])
+def test_liquidation_uses_fact_cutoff_and_keeps_audit(automation_db, end, skipped):
+    retired = {**_current_record(), "fund_code": "530080.SH", "source_rank": 2}
+    automation_db.records.append(retired)
+    automation_db.inventory.append({"fund_code": "530080.SH", "liquidation_date": end,
+                                    "lifecycle_source_code": "530080.OF"})
+    plan = _build_plan(automation_db)
+    assert plan.executable is skipped
+    assert retired in automation_db.records
+    assert ("530080.SH" in {r["fund_code"] for r in plan.current_records}) is not skipped
+    if skipped:
+        evidence = plan.plan_payload["skipped_liquidated_current"]["530080.SH"]
+        assert evidence["source_code"] == "530080.OF" and evidence["liquidation_date"] == end
+        assert evidence["facts_as_of"] == "2026-09-15"
+        assert plan.plan_payload["coverage"]["530080.SH"]["state"] == "skipped_liquidated"
+        automation_db.records.pop()
+        next_plan = _build_plan(automation_db)
+        assert next_plan.plan_payload["discovered_new_product_count"] == 0
+    else:
+        assert "530080.SH" in plan.plan_payload["guards"]["missing_product_fact_codes"]
+
+
+def test_backlog_groups_keep_single_run_limit_and_cover_each_new_code_once(automation_db):
+    codes = ["159001.SZ", "159002.SZ", "159003.SZ", "159004.SZ"]
+    automation_db.facts.extend({**_fact(), "fund_code": c} for c in codes)
+    assert not _build_plan(automation_db, max_new_products=2).executable
+    plan = _build_plan(automation_db, max_new_products=2, new_product_batch_limit=2)
+    assert plan.executable
+    groups = automation._review_groups(plan)
+    assert [[x["fund_code"] for x in g] for g in groups[:2]] == [codes[:2], codes[2:]]
+    assert all(x["kind"] == "existing" for x in groups[-1])
+    automation_db.facts.append({**_fact(), "fund_code": "159005.SZ"})
+    assert not _build_plan(automation_db, max_new_products=2, new_product_batch_limit=2).executable
+
+
 @pytest.mark.parametrize(
     "changes, expected_issue",
     [

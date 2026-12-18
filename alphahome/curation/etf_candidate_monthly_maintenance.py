@@ -18,6 +18,7 @@ from alphahome.curation.candidate_llm_config import (
     resolve_candidate_llm_config,
 )
 from alphahome.curation.deepseek_candidate_client import CandidateLLMClient
+from alphahome.curation.codex_candidate_review import CodexFileReview, decision_path, export_packet
 from alphahome.curation.etf_candidate_ai_automation import (
     CandidateAutomationError,
     build_candidate_automation_plan,
@@ -68,15 +69,18 @@ def build_candidate_monthly_maintenance_plan(
     max_new_products: int = DEFAULT_MAX_NEW_PRODUCTS,
     screening_scope: str = "incremental",
     include_plan_payload: bool = False,
+    new_product_batch_limit: int = 1,
+    review_provider: str = "codex",
+    review_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """生成供 GUI/CLI 展示的只读月度计划，不刷新数据、不调用模型。"""
 
     _validate_not_before_day(not_before_day)
     if screening_scope not in SCREENING_SCOPES:
         raise ValueError(f"screening_scope must be one of {SCREENING_SCOPES}")
-    config = resolve_candidate_llm_config(model=model_requested)
+    config = resolve_candidate_llm_config(model=model_requested, provider=review_provider)
     model = config.model
-    api_key_available = bool(get_glms_api_key())
+    api_key_available = bool(get_glms_api_key()) if review_provider == "glms" else None
     base = _base_result(
         run_date=run_date,
         not_before_day=not_before_day,
@@ -118,12 +122,18 @@ def build_candidate_monthly_maintenance_plan(
             reconfirm_all=reconfirm_all,
             max_new_products=max_new_products,
             screening_scope=screening_scope,
+            new_product_batch_limit=new_product_batch_limit,
+            review_provider=review_provider,
         )
         connection.rollback()
         summary = plan.summary()
-        missing_api_key = bool(plan.target_items) and not api_key_available
+        path = decision_path(summary["plan_hash"], review_dir)
+        waiting = review_provider == "codex" and bool(plan.target_items) and not path.is_file()
+        missing_api_key = bool(plan.target_items) and api_key_available is False
         if missing_api_key:
             status = "blocked_missing_api_key"
+        elif plan.executable and waiting:
+            status = "awaiting_codex_review"
         elif plan.executable:
             status = "ready"
         else:
@@ -135,7 +145,8 @@ def build_candidate_monthly_maintenance_plan(
             **summary,
             **({"plan_payload": plan.plan_payload} if include_plan_payload else {}),
             "status": status,
-            "executable_now": plan.executable and not missing_api_key,
+            "executable_now": plan.executable and not missing_api_key and not waiting,
+            **({"decision_path": str(path)} if review_provider == "codex" else {}),
             "api_key_available": api_key_available,
         }
     finally:
@@ -156,13 +167,16 @@ def execute_candidate_monthly_maintenance(
     checkpoint_dir: str | Path | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
     max_workers: int = 1,
+    new_product_batch_limit: int = 1,
+    review_provider: str = "codex",
+    review_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """在上游完成后执行维护；月度增量和显式全量各自每月最多成功一次。"""
 
     _validate_not_before_day(not_before_day)
     if screening_scope not in SCREENING_SCOPES:
         raise ValueError(f"screening_scope must be one of {SCREENING_SCOPES}")
-    config = resolve_candidate_llm_config(model=model_requested)
+    config = resolve_candidate_llm_config(model=model_requested, provider=review_provider)
     model = config.model
     base = _base_result(
         run_date=run_date,
@@ -198,6 +212,8 @@ def execute_candidate_monthly_maintenance(
             reconfirm_all=reconfirm_all,
             max_new_products=max_new_products,
             screening_scope=screening_scope,
+            new_product_batch_limit=new_product_batch_limit,
+            review_provider=review_provider,
         )
         connection.rollback()
         if not plan.executable:
@@ -210,22 +226,29 @@ def execute_candidate_monthly_maintenance(
                 "expected plan hash does not match current read-only plan"
             )
 
-        client = (
-            CandidateLLMClient(
+        client = None
+        if plan.target_items and review_provider == "codex":
+            path = decision_path(plan.plan_hash, review_dir)
+            export_packet(plan, path)
+            if not path.is_file():
+                return {
+                    **base, **plan.summary(), "status": "awaiting_codex_review",
+                    "packet_path": str(path.with_name("packet.json")), "decision_path": str(path),
+                }
+            client = CodexFileReview(path, plan)
+        elif plan.target_items:
+            client = CandidateLLMClient(
                 model=model,
                 base_url=config.base_url,
                 max_retries=6 if screening_scope == "full" else 3,
             )
-            if plan.target_items
-            else None
-        )
         result = execute_candidate_automation(
             connection,
             plan,
             client=client,
             expected_plan_hash=plan.plan_hash,
             batch_size=batch_size,
-            checkpoint_dir=checkpoint_dir,
+            checkpoint_dir=checkpoint_dir if review_provider == "glms" else None,
             progress_callback=progress_callback,
             max_workers=max_workers,
         )

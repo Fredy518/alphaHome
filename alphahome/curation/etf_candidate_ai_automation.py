@@ -21,6 +21,7 @@ from uuid import uuid4
 from psycopg2.extras import Json, RealDictCursor, execute_values
 
 from alphahome.curation.candidate_llm_config import resolve_candidate_llm_config
+from alphahome.curation.codex_candidate_review import CodexFileReview
 from alphahome.curation.deepseek_candidate_client import (
     PROMPT_SHA256,
     PROMPT_VERSION,
@@ -242,6 +243,7 @@ class CandidateAutomationPlan:
             "facts_as_of": self.plan_payload["facts_as_of"],
             "source_snapshot_id": self.plan_payload["source_snapshot_id"],
             "current_candidate_count": self.plan_payload["current_candidate_count"],
+            "skipped_liquidated_current": self.plan_payload.get("skipped_liquidated_current", {}),
             "llm_target_count": self.plan_payload["llm_target_count"],
             "new_product_count": self.plan_payload["new_product_count"],
             "deferred_new_product_count": self.plan_payload[
@@ -434,6 +436,8 @@ def build_candidate_automation_plan(
     reconfirm_all: bool = False,
     max_new_products: int = 50,
     screening_scope: str = "incremental",
+    new_product_batch_limit: int = 1,
+    review_provider: str = "glms",
 ) -> CandidateAutomationPlan:
     """只读生成计划；不调用模型、不写数据库。"""
 
@@ -441,8 +445,10 @@ def build_candidate_automation_plan(
         raise ValueError(f"screening_scope must be one of {SCREENING_SCOPES}")
     if max_new_products < 0:
         raise ValueError("max_new_products must be non-negative")
+    if new_product_batch_limit < 1 or (new_product_batch_limit > 1 and screening_scope != "incremental"):
+        raise ValueError("multiple new-product review batches require incremental screening")
     llm_config = resolve_candidate_llm_config(
-        model=model_requested, base_url=llm_base_url
+        model=model_requested, base_url=llm_base_url, provider=review_provider
     )
     missing_schema = missing_confirmation_schema(connection)
     if missing_schema:
@@ -493,6 +499,7 @@ def build_candidate_automation_plan(
             ) AS payload
             FROM features.exchange_fund_product_facts_current f
             LEFT JOIN rawdata.fund_etf_basic e ON e.ts_code = f.fund_code
+                                              AND f.product_type <> 'LOF'
             ORDER BY f.fund_code
             """,
         )
@@ -500,25 +507,40 @@ def build_candidate_automation_plan(
         inventory = _json_rows(
             cursor,
             """
-            SELECT to_jsonb(u) - 'priority' AS payload FROM (
+            SELECT (to_jsonb(u) - 'priority') || jsonb_build_object(
+                'liquidation_date', x.liquidation_date, 'lifecycle_source_code', x.ts_code
+            ) AS payload FROM (
                 SELECT DISTINCT ON (fund_code) * FROM (
                     SELECT e.ts_code AS fund_code, e.name AS fund_name, e.list_date,
                            e.status, b.list_date AS basic_list_date,
-                           b.status AS basic_status, 'ETF'::text AS product_type, 0 AS priority
+                           b.status AS basic_status, 'ETF'::text AS product_type, 1 AS priority
                     FROM rawdata.fund_etf_basic e
                     LEFT JOIN rawdata.fund_basic b ON b.ts_code = e.ts_code
+                    WHERE e.ts_code ~ '[.](SH|SZ)$'
                     UNION ALL
-                    SELECT ts_code, name, list_date, status, list_date, status, 'ETF', 1
+                    SELECT ts_code, name, list_date, status, list_date, status, 'ETF', 2
                     FROM rawdata.fund_basic
                     WHERE ts_code ~ '[.](SH|SZ)$' AND name ILIKE %s
                       AND name NOT LIKE %s
                     UNION ALL
-                    SELECT ts_code,name,list_date,status,list_date,status,'LOF',2
+                    SELECT ts_code,name,list_date,status,list_date,status,'LOF',0
                     FROM rawdata.fund_basic
                     WHERE market='E' AND ts_code ~ '^(16[0-9]{4}[.]SZ|50[12][0-9]{3}[.]SH)$'
                       AND name NOT LIKE '%%分级%%'
                 ) combined ORDER BY fund_code, priority
-            ) u ORDER BY fund_code
+            ) u
+            LEFT JOIN LATERAL (
+                SELECT t.ts_code,t.liquidation_date FROM rawdata.fund_basic_ext t
+                WHERE t.liquidation_date IS NOT NULL AND (
+                    t.ts_code=u.fund_code OR (
+                        t.ts_code=left(u.fund_code,6)||'.OF'
+                        AND t.fund_name=u.fund_name
+                        AND t.list_date=coalesce(u.basic_list_date,u.list_date)
+                    )
+                )
+                ORDER BY (t.ts_code=u.fund_code) DESC LIMIT 1
+            ) x ON true
+            ORDER BY fund_code
         """,
             ("%ETF%", "%联接%"),
         )
@@ -588,6 +610,18 @@ def build_candidate_automation_plan(
         )
     facts_as_of = next(iter(facts_as_of_values))
     facts_as_of_date = date.fromisoformat(facts_as_of)
+    source_codes = current_codes
+    liquidated = {
+        row["fund_code"]: {
+            "reason": "liquidated_as_of", "liquidation_date": end,
+            "source_table": "rawdata.fund_basic_ext", "source_code": row["lifecycle_source_code"],
+            "facts_as_of": facts_as_of, "was_current_candidate": row["fund_code"] in source_codes,
+        }
+        for row in inventory
+        if (end := _iso_date(row.get("liquidation_date"))) and end <= facts_as_of
+    }
+    current_records = [r for r in current_records if r["fund_code"] not in liquidated]
+    current_codes = source_codes - liquidated.keys()
 
     source_cutoff = (
         _iso_date(last_success_facts_as_of)
@@ -627,6 +661,9 @@ def build_candidate_automation_plan(
             metadata.get("basic_list_date") or metadata.get("list_date")
         )
         listing_status = metadata.get("basic_status") or metadata.get("status")
+        if code in liquidated:
+            coverage[code] = {"state": "skipped_liquidated", "fund_name": metadata.get("fund_name"), **liquidated[code]}
+            continue
         if code in current_codes:
             state = "current_candidate"
         elif code in rejected_codes:
@@ -736,6 +773,12 @@ def build_candidate_automation_plan(
             == item["live_product_facts"].get("tracking_index_code")
         ]
         if item["kind"] == "new":
+            if review_provider == "codex":
+                for peer in item["same_index_candidates"]:
+                    peer["comparison_facts"] = _subset(
+                        facts_by_code.get(peer["fund_code"], {}),
+                        ("as_of_date", "aum_100m", "amount_20d_100m", "total_fee_pct"),
+                    )
             coverage[item["fund_code"]]["state"] = "model_target_new"
         else:
             coverage[item["fund_code"]]["state"] = "model_target_existing"
@@ -759,8 +802,9 @@ def build_candidate_automation_plan(
             expected_prior_trade_date
             and expected_prior_trade_date <= facts_as_of_date <= effective_run_date
         ),
-        "new_product_count_within_limit": len(new_facts) <= max_new_products,
+        "new_product_count_within_limit": len(new_facts) <= max_new_products * new_product_batch_limit,
         "max_new_products": max_new_products,
+        "new_product_batch_limit": new_product_batch_limit,
         "capital_authority": False,
         "order_authority": False,
     }
@@ -789,6 +833,12 @@ def build_candidate_automation_plan(
         "prompt_sha256": PROMPT_SHA256,
         "reconfirm_all": reconfirm_all,
         "current_candidate_count": len(current_records),
+        "source_candidate_count": len(source_codes),
+        "skipped_liquidated_current": {c: liquidated[c] for c in sorted(source_codes & liquidated.keys())},
+        "new_product_review_batches": [
+            [fact["fund_code"] for fact in batch]
+            for batch in _chunks(new_facts, max_new_products)
+        ] if max_new_products and new_product_batch_limit > 1 else [],
         "llm_target_count": len(target_items),
         "new_product_count": len(new_facts),
         "discovered_new_product_count": len(discovered_new_codes),
@@ -1096,8 +1146,8 @@ def build_ai_snapshot_payload(
         )
         records.append(record)
 
-    next_source_row = max(int(row["source_row_number"]) for row in records) + 1
-    next_rank = max(int(row["source_rank"]) for row in records) + 1
+    next_source_row = max((int(row["source_row_number"]) for row in records), default=0) + 1
+    next_rank = max((int(row["source_rank"]) for row in records), default=0) + 1
     for item in plan.target_items:
         if item["kind"] != "new":
             continue
@@ -1223,6 +1273,24 @@ def build_ai_snapshot_payload(
 def _chunks(items: list[dict[str, Any]], size: int) -> Iterable[list[dict[str, Any]]]:
     for start in range(0, len(items), size):
         yield items[start : start + size]
+
+
+def _review_groups(plan: CandidateAutomationPlan) -> list[list[dict[str, Any]]]:
+    code_groups = plan.plan_payload.get("new_product_review_batches")
+    if not code_groups:
+        return [plan.target_items]
+    new = {x["fund_code"]: x for x in plan.target_items if x["kind"] == "new"}
+    guards = plan.plan_payload["guards"]
+    flat = [code for group in code_groups for code in group]
+    if (len(code_groups) > guards["new_product_batch_limit"]
+        or any(not 0 < len(group) <= guards["max_new_products"] for group in code_groups)
+        or len(flat) != len(new) or set(flat) != set(new)):
+        raise CandidateAutomationError("new-product review batches do not cover the frozen plan")
+    groups = [[new[code] for code in group] for group in code_groups]
+    existing = [x for x in plan.target_items if x["kind"] != "new"]
+    if existing:
+        groups.append(existing)
+    return groups
 
 
 def _sum_usage(results: Iterable[DeepSeekBatchResult], field: str) -> int | None:
@@ -1397,7 +1465,7 @@ def execute_candidate_automation(
     connection: Any,
     plan: CandidateAutomationPlan,
     *,
-    client: CandidateLLMClient | None,
+    client: CandidateLLMClient | CodexFileReview | None,
     expected_plan_hash: str | None = None,
     batch_size: int = 12,
     checkpoint_dir: str | Path | None = None,
@@ -1431,7 +1499,7 @@ def execute_candidate_automation(
     if not 1 <= max_workers <= 8:
         raise ValueError("max_workers must be between 1 and 8")
     if plan.target_items and client is None:
-        raise CandidateAutomationError("GLMS client is required for LLM targets")
+        raise CandidateAutomationError("review client is required for candidate targets")
     frozen_llm_config = plan.plan_payload.get("llm_config")
     if (
         client is not None
@@ -1524,7 +1592,8 @@ def execute_candidate_automation(
         cache_dir = Path(checkpoint_dir) if checkpoint_dir is not None else None
         if cache_dir:
             cache_dir.mkdir(parents=True, exist_ok=True)
-        batches = list(_chunks(plan.target_items, batch_size))
+        requests_by_group = [list(_chunks(group, batch_size)) for group in _review_groups(plan)]
+        total_requests = sum(map(len, requests_by_group))
 
         def confirm_one(
             batch: list[dict[str, Any]],
@@ -1584,30 +1653,27 @@ def execute_candidate_automation(
 
         completed_batches: dict[int, DeepSeekBatchResult] = {}
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = {
-                executor.submit(confirm_one, batch): number
-                for number, batch in enumerate(batches)
-            }
-            try:
-                for future in as_completed(futures):
-                    result, cached = future.result()
-                    completed_batches[futures[future]] = result
-                    if progress_callback:
-                        progress_callback(
-                            {
+            for group_number, requests in enumerate(requests_by_group, start=1):
+                offset = len(completed_batches)
+                futures = {executor.submit(confirm_one, batch): offset + i
+                           for i, batch in enumerate(requests)}
+                try:
+                    for future in as_completed(futures):
+                        result, cached = future.result()
+                        completed_batches[futures[future]] = result
+                        if progress_callback:
+                            progress_callback({
+                                "review_group": group_number,
                                 "batch": len(completed_batches),
-                                "batches": len(batches),
-                                "completed_decisions": sum(
-                                    len(r.decisions) for r in completed_batches.values()
-                                ),
+                                "batches": total_requests,
+                                "completed_decisions": sum(len(r.decisions) for r in completed_batches.values()),
                                 "total_decisions": len(plan.target_items),
                                 "cached": cached,
-                            }
-                        )
-            except Exception:
-                for future in futures:
-                    future.cancel()
-                raise
+                            })
+                except Exception:
+                    for future in futures:
+                        future.cancel()
+                    raise
         # 并发只用于无写入的模型请求；按原计划顺序合并并一次性提交数据库。
         for number in sorted(completed_batches):
             result = completed_batches[number]
@@ -1653,6 +1719,8 @@ def execute_candidate_automation(
                 reconfirm_all=plan.plan_payload["reconfirm_all"],
                 max_new_products=plan.plan_payload["guards"]["max_new_products"],
                 screening_scope=screening_scope,
+                new_product_batch_limit=plan.plan_payload["guards"].get("new_product_batch_limit", 1),
+                review_provider=(frozen_llm_config or {}).get("provider", "glms"),
             )
         if current_plan.plan_hash != plan.plan_hash or not current_plan.executable:
             raise CandidateAutomationError(

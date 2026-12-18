@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # ruff: noqa: E402
-"""Plan or execute monthly GLMS-assisted ETF candidate maintenance."""
+"""Plan, export or publish monthly ETF candidate reviews."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Read-only plan by default. The AlphaHome GUI owns upstream refresh; "
-            "execution validates current facts, calls GLMS when required, "
+            "execution validates current facts and reviewer decisions, "
             "and atomically loads one versioned candidate snapshot."
         )
     )
@@ -42,6 +42,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--database-url", help="override configured database URL")
     parser.add_argument("--model", help="override GLMS_MODEL")
+    parser.add_argument("--reviewer", choices=("codex", "glms"), default="codex")
+    parser.add_argument("--review-dir", type=Path, help="root for hash-addressed Codex packets and decisions")
     parser.add_argument(
         "--run-date",
         type=date.fromisoformat,
@@ -53,6 +55,8 @@ def parse_args() -> argparse.Namespace:
         help="reconfirm all non-human candidates instead of only legacy/drift rows",
     )
     parser.add_argument("--batch-size", type=int, default=12)
+    parser.add_argument("--new-product-batch-limit", type=int, default=1,
+                        help="maximum number of sequential new-product groups in this monthly run")
     parser.add_argument(
         "--workers", type=int, default=1, help="parallel model requests (1-8)"
     )
@@ -106,9 +110,12 @@ def main() -> int:
             database_url,
             run_date=effective_run_date,
             model_requested=args.model,
+            review_provider=args.reviewer,
+            review_dir=args.review_dir,
             not_before_day=args.not_before_day,
             reconfirm_all=args.reconfirm_all,
             max_new_products=max_new_products,
+            new_product_batch_limit=args.new_product_batch_limit,
             batch_size=args.batch_size,
             expected_plan_hash=args.expected_plan_hash,
             screening_scope=args.scope,
@@ -123,9 +130,12 @@ def main() -> int:
             database_url,
             run_date=effective_run_date,
             model_requested=args.model,
+            review_provider=args.reviewer,
+            review_dir=args.review_dir,
             not_before_day=args.not_before_day,
             reconfirm_all=args.reconfirm_all,
             max_new_products=max_new_products,
+            new_product_batch_limit=args.new_product_batch_limit,
             screening_scope=args.scope,
             include_plan_payload=bool(args.output_dir),
         )
@@ -142,7 +152,7 @@ def main() -> int:
             encoding="utf-8",
         )
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-    return 0
+    return 2 if args.execute and result.get("status") == "awaiting_codex_review" else 0
 
 
 if __name__ == "__main__":

@@ -74,7 +74,14 @@ def resolve_candidate_llm_config(
     model: str | None = None,
     base_url: str | None = None,
     default_model: str = DEFAULT_MODEL,
+    provider: str = DEFAULT_PROVIDER,
 ) -> CandidateLLMConfig:
+    if provider == "codex":
+        if base_url or model not in (None, "codex-session"):
+            raise ValueError("Codex file review uses codex-session and no API endpoint")
+        return CandidateLLMConfig("", "codex-session", "codex")
+    if provider != DEFAULT_PROVIDER:
+        raise ValueError(f"unsupported candidate reviewer: {provider}")
     return CandidateLLMConfig(
         base_url=_normalize_base_url(
             (base_url or "").strip()
