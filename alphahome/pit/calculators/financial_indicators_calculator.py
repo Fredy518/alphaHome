@@ -304,6 +304,10 @@ class FinancialIndicatorsCalculator:
         # the dominant cost of a disclosure-history recovery.
         validate_public_inputs(pit_data, as_of_date)
         validate_public_inputs(pit_data, as_of_date, available_column='balance_ann_date')
+        if 'restatement_date' in pit_data and (
+            pd.to_datetime(pit_data['restatement_date']) > pd.Timestamp(as_of_date)
+        ).any():
+            raise ValueError("future restatement in indicator inputs")
         work_data = pit_data.copy()
         for column in ('end_date', 'ann_date', 'balance_ann_date'):
             work_data[column] = pd.to_datetime(work_data[column]).dt.date
@@ -399,7 +403,11 @@ class FinancialIndicatorsCalculator:
         indicators = {
             'ts_code': ts_code, 'end_date': latest['end_date'], 'ann_date': as_of_date,
             'income_ann_date': latest['ann_date'], 'balance_ann_date': latest['balance_ann_date'],
-            'source_available_date': max(max(r['ann_date'], r['balance_ann_date']) for r in records),
+            'source_available_date': max(
+                day for r in records
+                for day in (r['ann_date'], r['balance_ann_date'], r.get('restatement_date'))
+                if pd.notna(day)
+            ),
             'pit_contract_version': FINANCIAL_PIT_CONTRACT,
             'availability_basis': PUBLIC_AVAILABILITY_BASIS,
             'data_source': self._unify_data_source(latest['data_source']),
@@ -466,9 +474,12 @@ class FinancialIndicatorsCalculator:
             validate_public_inputs(financial_data, as_of_date, available_column='balance_ann_date')
             ttm_data = financial_data.head(4)
             available = pd.concat([
-                pd.to_datetime(financial_data['ann_date']),
-                pd.to_datetime(financial_data['balance_ann_date']),
+                pd.to_datetime(financial_data[col])
+                for col in ('ann_date', 'balance_ann_date', 'restatement_date')
+                if col in financial_data
             ]).max().date()
+            if available > pd.Timestamp(as_of_date).date():
+                raise ValueError("future restatement in indicator inputs")
 
             if force_data_source:
                 original_data_source = force_data_source
@@ -865,7 +876,7 @@ class FinancialIndicatorsCalculator:
         获取用于财务指标计算的PIT数据 - [优化版本]
         优化策略：
         1. 使用预编译的批量查询，减少数据库往返次数
-        2. 优化JOIN逻辑，避免LATERAL JOIN的性能开销
+        2. 按可知日核对相邻季度累计值
         3. 添加索引提示（如果数据库支持）
         4. 使用CTE缓存中间结果
         """
@@ -918,7 +929,7 @@ class FinancialIndicatorsCalculator:
         WITH latest_income AS (
             SELECT ts_code, end_date, ann_date, data_source,
                    pit_contract_version, availability_basis,
-                   revenue, n_income_attr_p, oper_cost, operate_profit,
+                   revenue, n_income_attr_p, n_income_attr_p_ytd, oper_cost, operate_profit,
                    conversion_status,
                    ROW_NUMBER() OVER (
                        PARTITION BY ts_code, end_date
@@ -945,7 +956,15 @@ class FinancialIndicatorsCalculator:
                b.ann_date AS balance_ann_date,
                b.pit_contract_version AS balance_pit_contract_version,
                b.availability_basis AS balance_availability_basis,
-               i.revenue, i.n_income_attr_p, i.oper_cost, i.operate_profit,
+               i.revenue,
+               CASE WHEN prev.ann_date > i.ann_date AND i.n_income_attr_p_ytd IS NOT NULL
+                          AND prev.n_income_attr_p_ytd IS NOT NULL
+                    THEN i.n_income_attr_p_ytd - prev.n_income_attr_p_ytd
+                    ELSE i.n_income_attr_p END AS n_income_attr_p,
+               CASE WHEN prev.ann_date > i.ann_date AND i.n_income_attr_p_ytd IS NOT NULL
+                          AND prev.n_income_attr_p_ytd IS NOT NULL
+                    THEN prev.ann_date END AS restatement_date,
+               i.oper_cost, i.operate_profit,
                i.conversion_status,
                b.tot_assets, b.tot_equity, b.end_date as balance_end_date,
                CASE WHEN b.end_date = i.end_date THEN 'complete'
@@ -953,12 +972,23 @@ class FinancialIndicatorsCalculator:
                     ELSE 'income_only' END as data_completeness,
                CASE WHEN b.end_date IS NOT NULL THEN ABS(i.end_date::date - b.end_date::date) ELSE NULL END as balance_sheet_lag
         FROM (SELECT * FROM latest_income WHERE rn=1) i
+        -- A later prior-quarter revision changes the effective difference only
+        -- from that disclosure onward. The original event remains immutable.
+        LEFT JOIN LATERAL (
+            SELECT r.ann_date, r.n_income_attr_p_ytd
+            FROM {PITConfig.PIT_SCHEMA}.pit_income_quarterly r
+            WHERE i.data_source='report' AND extract(month from i.end_date)>3
+              AND r.ts_code=i.ts_code AND r.data_source='report'
+              AND r.end_date=date_trunc('quarter',i.end_date)::date-1
+              AND r.ann_date <= %s
+            ORDER BY r.ann_date DESC LIMIT 1
+        ) prev ON true
         LEFT JOIN (SELECT * FROM latest_balance WHERE rn=1) b
             ON b.ts_code = i.ts_code AND b.end_date = i.end_date
         WHERE b.tot_assets IS NOT NULL
         ORDER BY i.ts_code, i.end_date DESC
         """
-        params = (as_of_date, as_of_date, stock_codes, list(target_sources), as_of_date, stock_codes)
+        params = (as_of_date, as_of_date, stock_codes, list(target_sources), as_of_date, stock_codes, as_of_date)
         results = self.db_manager.fetch_sync(query, params)
         frame = pd.DataFrame(results)
         validate_public_inputs(frame, as_of_date)

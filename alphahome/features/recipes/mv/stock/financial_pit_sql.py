@@ -20,7 +20,8 @@ def financial_statement_sql(target, sources, fields):
         actual = "f_ann_date" if report else "NULL::date"
         report_filter = "AND (report_type = 1 OR report_type IS NULL)" if report else ""
         metrics = ", ".join(
-            f"{expr} AS {name}" for name, expr in zip(fields, expressions)
+            f"NULLIF(({expr}), 'NaN'::numeric) AS {name}"
+            for name, expr in zip(fields, expressions, strict=True)
         )
         selects.append(
             f"""

@@ -520,3 +520,14 @@ def test_g_observation_covers_history_when_current_p_uses_older_financial_event(
     assert result.iloc[0]["g_revenue_momentum"] == pytest.approx(10.0)
     assert result.iloc[0]["g_profit_momentum"] == pytest.approx(20.0)
     validate_factor_frame(result, "g", "2026-07-10", ["000928.SZ"])
+
+def test_financial_feature_sql_normalizes_numeric_nan_without_zero_fill():
+    from alphahome.features.recipes.mv.stock.financial_pit_sql import financial_statement_sql
+
+    sql = financial_statement_sql(
+        "features.example", [("report", "rawdata.fina_income", ("revenue",)),
+                             ("forecast", "rawdata.fina_forecast", ("net_profit_max",))],
+        ("amount",),
+    )
+    for name in ("revenue", "net_profit_max"):
+        assert f"NULLIF(({name}), 'NaN'::numeric) AS amount" in sql

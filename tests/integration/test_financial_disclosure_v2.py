@@ -846,8 +846,9 @@ def test_financial_feature_plan_blocks_stale_definition_without_replacing_it(
     ctx, created = financial_db
     for name, ddl in (
         ("mv_metadata", CREATE_MV_METADATA_TABLE_SQL),
-        ("mv_refresh_log", CREATE_MV_REFRESH_LOG_TABLE_SQL),
+        # The refresh log DDL also creates the checkpoint. Track ownership first.
         ("refresh_checkpoint", CREATE_CHECKPOINT_SQL),
+        ("mv_refresh_log", CREATE_MV_REFRESH_LOG_TABLE_SQL),
     ):
         full_name = "features." + name
         if (

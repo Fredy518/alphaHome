@@ -29,6 +29,7 @@ from .base.pit_table_manager import PITTableManager
 from .base.pit_config import PITConfig
 from .disclosure import DISCLOSURE_COLUMNS, normalize_disclosure_events, public_date_sql, require_disclosure_columns
 from .financial_code_utils import normalize_tushare_financial_ts_codes
+from .issuer_income_evidence import attribution_sql
 
 class PITIncomeQuarterlyManager(PITTableManager):
     """PIT利润表管理器"""
@@ -402,7 +403,11 @@ class PITIncomeQuarterlyManager(PITTableManager):
         if 'n_income' in src_cols:
             extra_take.append('n_income')
         fields = self.key_fields + self.data_fields + extra_take
-        select_parts = [f'ranked.{field}' for field in fields if field != 'ann_date']
+        profit, basis = attribution_sql('ranked', self.REPORT_SOURCE_SELECTION_BASIS)
+        select_parts = [
+            f'{profit} AS n_income_attr_p' if field == 'n_income_attr_p' else f'ranked.{field}'
+            for field in fields if field != 'ann_date'
+        ]
         select_parts.extend([
             f"{public_date_sql('ranked')} AS ann_date",
             'ranked.ann_date AS source_ann_date', 'ranked.f_ann_date AS source_f_ann_date',
@@ -411,7 +416,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
         ])
         select_parts.extend([
             (
-                'ranked.n_income_attr_p AS n_income_attr_p_ytd'
+                f'{profit} AS n_income_attr_p_ytd'
                 if 'n_income_attr_p' in src_cols
                 else 'NULL::numeric AS n_income_attr_p_ytd'
             ),
@@ -429,7 +434,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
             'ranked.report_source_row_count',
             'ranked.report_source_value_conflict',
             (
-                f"'{self.REPORT_SOURCE_SELECTION_BASIS}'::varchar(64) "
+                f"({basis})::varchar(64) "
                 'AS report_source_selection_basis'
             ),
         ])
@@ -972,12 +977,14 @@ class PITIncomeQuarterlyManager(PITTableManager):
     def backfill_annual_actual_fields(self) -> Dict[str, Any]:
         """Backfill cumulative actuals and duplicate-source lineage in place."""
         self._ensure_table_exists()
+        profit, basis = attribution_sql('source', self.REPORT_SOURCE_SELECTION_BASIS)
         sql = f"""
         WITH ranked AS (
             SELECT source.ts_code,
                    source.end_date,
                    GREATEST(source.ann_date, COALESCE(source.f_ann_date, source.ann_date)) AS ann_date,
-                   source.n_income_attr_p,
+                   {profit} AS n_income_attr_p,
+                   {basis} AS selected_basis,
                    source.basic_eps,
                    source.diluted_eps,
                    source.update_time,
@@ -1022,7 +1029,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
             report_source_update_time = source.update_time,
             report_source_row_count = source.source_row_count,
             report_source_value_conflict = source.source_value_conflict,
-            report_source_selection_basis = '{self.REPORT_SOURCE_SELECTION_BASIS}',
+            report_source_selection_basis = source.selected_basis,
             updated_at = CURRENT_TIMESTAMP
         FROM selected source
         WHERE target.data_source = 'report'
@@ -1037,7 +1044,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
               OR target.report_source_row_count IS DISTINCT FROM source.source_row_count
               OR target.report_source_value_conflict IS DISTINCT FROM source.source_value_conflict
               OR target.report_source_selection_basis IS DISTINCT FROM
-                 '{self.REPORT_SOURCE_SELECTION_BASIS}'
+                 source.selected_basis
           )
         """
         updated = int(self.context.db_manager.execute_sync(sql) or 0)
@@ -1575,224 +1582,63 @@ class PITIncomeQuarterlyManager(PITTableManager):
         return work
 
 
-    def _fill_missing_from_report(self, df: pd.DataFrame, prefer_batch_report: bool = False, batch_report_df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
-        """对 express/forecast 缺失关键字段进行填充：
-        - 批次内优先（如 prefer_batch_report=True 且 df 中包含 report 记录）
-        - 其次历史 PIT 回看（PIT 原则：report.ann_date ≤ target.ann_date）
-        关键字段：revenue, oper_cost, operate_profit, total_profit
-        【优化】使用批量查询和缓存机制替代循环查询。
-        """
-
-        if df is None or df.empty:
+    def _fill_missing_from_report(self, df, prefer_batch_report=False, batch_report_df=None):
+        """Fill by target row, never sharing another announcement's as-of match."""
+        if df is None or df.empty or 'data_source' not in df:
             return df
-        if 'data_source' not in df.columns:
+        fields = ['revenue', 'oper_cost', 'operate_profit', 'total_profit']
+        work = df.reset_index(drop=True).copy()
+        for field in fields:
+            if field not in work:
+                work[field] = None
+        mask = work.data_source.isin(['forecast', 'express']) & work[fields].isna().any(axis=1)
+        targets = work.loc[mask, ['ts_code', 'end_date', 'ann_date']]
+        if targets.empty:
             return df
-        work = df.copy()
-        # 目标行（express/forecast 且任一关键字段缺失）
-        # 扩展key_fields，加入total_profit字段（可通过历史PIT数据填充）
-        key_fields = ['revenue','oper_cost','operate_profit','total_profit']
-        for k in key_fields:
-            if k not in work.columns:
-                work[k] = None
-        mask_target = work['data_source'].isin(['express','forecast']) & (
-            work['revenue'].isna() | work['oper_cost'].isna() | work['operate_profit'].isna() | work['total_profit'].isna()
+        # Reports may have been persisted since the conversion stage.
+        self._historical_cache.clear()
+        history = self._batch_query_historical_data(
+            targets.ts_code.unique().tolist(),
+            str(self._prev_quarter_end(pd.to_datetime(targets.end_date).min(), 2)),
+            str(pd.to_datetime(targets.ann_date).max().date()),
         )
-        if not mask_target.any():
-            return work
-
-        total_fill_count = 0
-
-        # 1) 批次内优先使用 report（同 ts_code,end_date，取最近 ann_date）
+        sources = [history]
         if prefer_batch_report:
-            # 优先使用显式传入的 batch_report_df；否则尝试从 df 中提取 report 行
-            r_source = None
-            if batch_report_df is not None and not batch_report_df.empty:
-                r_source = batch_report_df.copy()
-            elif (work.get('data_source') == 'report').any():
-                r_source = work[work['data_source']=='report'].copy()
-            if r_source is not None and not r_source.empty:
-                available_keys = [k for k in key_fields if k in r_source.columns]
-                if available_keys:
-                    r = r_source[['ts_code','end_date','ann_date'] + available_keys].copy()
-                    # 【关键修复】按ann_date排序，确保选择最新ann_date的记录
-                    r.sort_values(['ts_code','end_date','ann_date'], inplace=True)
-                    r = r.drop_duplicates(['ts_code','end_date'], keep='last')
-                    # 使用前一季度的数据进行填充，避免同报告期数据导致的PIT筛选为空
-                    target_for_merge = work.loc[mask_target, ['ts_code','end_date','ann_date']].copy()
-                    target_for_merge['end_date_prev'] = target_for_merge['end_date'].apply(
-                        lambda d: self._prev_quarter_end(d, 1)
-                    )
-                    merged = target_for_merge.merge(
-                        r, left_on=['ts_code','end_date_prev'], right_on=['ts_code','end_date'],
-                        how='left', suffixes=('','_r')
-                    )
-                    # 仅使用 PIT 合法记录
-                    merged = merged[merged['ann_date_r'] <= merged['ann_date']]
-
-                    # 【关键修复】在多条匹配记录中，选择ann_date_r最新的记录
-                    # 按 ts_code, end_date(当前), ann_date(当前), ann_date_r 排序，保留最新的记录
-                    merged = merged.sort_values(['ts_code','end_date','ann_date','ann_date_r'])
-                    merged = merged.drop_duplicates(['ts_code','end_date','ann_date'], keep='last')
-
-                    # 批量更新结果
-                    if not merged.empty:
-                        # 【关键修复】使用向量化的方式更新，避免索引错位问题
-                        # 方法：直接在merged结果上进行更新，确保数据完整性
-
-                        batch_fill_count = 0
-
-                        # 为merged添加原始work的索引信息
-                        # merged的行顺序与mask_target不一定一致，需要重新建立对应关系
-                        work_target_data = work.loc[mask_target, ['ts_code','end_date','ann_date']].copy()
-                        work_target_data['work_idx'] = work_target_data.index
-
-                        # 合并work索引信息与匹配结果
-                        final_merge = work_target_data.merge(
-                            merged[['ts_code','end_date','ann_date'] + available_keys],
-                            left_on=['ts_code','end_date'],
-                            right_on=['ts_code','end_date'],
-                            how='left',
-                            suffixes=('', '_matched')
-                        )
-
-                        # 向量化更新：直接使用loc进行批量赋值
-                        valid_matches = final_merge['ann_date_matched'].notna()
-                        if valid_matches.any():
-                            matched_rows = final_merge[valid_matches]
-
-                            for _, row in matched_rows.iterrows():
-                                work_idx = row['work_idx']
-                                for k in available_keys:
-                                    if pd.isna(work.at[work_idx, k]) and pd.notna(row.get(k)):
-                                        # 【修复】数据类型转换
-                                        value = row[k]
-                                        try:
-                                            # 对于数值字段，进行类型转换
-                                            if k in self.data_fields and k != 'conversion_status':
-                                                work.at[work_idx, k] = pd.to_numeric(value, errors='coerce')
-                                            else:
-                                                # 对于其他字段，直接赋值
-                                                work.at[work_idx, k] = value
-                                            batch_fill_count += 1
-                                        except Exception as e:
-                                            self.logger.warning(f"数据类型转换失败 idx={work_idx}, field={k}, value={value}: {e}")
-                                            continue
-
-                        total_fill_count += batch_fill_count
-                        if batch_fill_count:
-                            self.logger.info(f"批次内report回填完成：填充 {batch_fill_count} 个字段值")
-
-        # 2) 历史 PIT 回看（从 PIT 收益表读取 report）【修复：扩展查询范围】
-        remain = work['data_source'].isin(['express','forecast']) & (
-            work['revenue'].isna() | work['oper_cost'].isna() | work['operate_profit'].isna()
-        )
-        if remain.any():
-            target = work.loc[remain, ['ts_code','end_date','ann_date']].drop_duplicates()
-            if not target.empty:
-                # 构造回填优先级：当前季度→前一季度→前二季度（end_date 维度）
-                target = target.copy()
-                target['end_prev1'] = target['end_date'].apply(lambda d: self._prev_quarter_end(d, 1))
-                target['end_prev2'] = target['end_date'].apply(lambda d: self._prev_quarter_end(d, 2))
-                ts_list = sorted(target['ts_code'].unique().tolist())
-
-                # 【关键修复】扩展查询范围：考虑所有可能需要的report数据
-                # 1. 基于当前需要填充的数据的ann_date范围
-                min_ann = target['ann_date'].min(); max_ann = target['ann_date'].max()
-                # 2. 基于所有end_date的最小值（包括前几季度）
-                all_end_dates = pd.concat([
-                    target['end_date'],
-                    target['end_prev1'].dropna(),
-                    target['end_prev2'].dropna()
-                ])
-                min_end_date = all_end_dates.min()
-
-                # 使用更宽泛的查询范围
-                lookback_months = PITConfig.PIT_TABLES['pit_income_quarterly'].get('INCOME_EXPRESS_FILL_LOOKBACK_MONTHS', 9)
-                from dateutil.relativedelta import relativedelta
-
-                # 基于ann_date的查询下限
-                lower_bound_ann = (pd.to_datetime(min_ann) - relativedelta(months=lookback_months)).date()
-                # 基于end_date的查询下限（更早）
-                lower_bound_end = (pd.to_datetime(min_end_date) - relativedelta(months=6)).date()
-                # 取两者中更早的日期作为查询下限
-                lower_bound = min(lower_bound_ann, lower_bound_end)
-
-                self.logger.info(f"历史PIT回看查询范围: {lower_bound} ~ {max_ann}")
-
-                # 【优化】使用批量查询缓存
-                ref = self._batch_query_historical_data(ts_list, str(lower_bound), str(max_ann))
-
-                if ref is not None and not ref.empty:
-                    # 批量处理优先级匹配逻辑
-                    def _apply_fill_batch(level_end_col: str):
-                        """批量应用填充逻辑 - 确保匹配最新ann_date的记录"""
-                        merged = target.merge(ref, left_on=['ts_code', level_end_col], right_on=['ts_code','end_date'], how='left', suffixes=('','_r'))
-
-                        # 应用PIT原则：历史报告的ann_date <= 当前记录的ann_date
-                        merged = merged[merged['ann_date_r'] <= merged['ann_date']]
-
-                        if merged.empty:
-                            return 0
-
-                        # 【关键修复】在多条匹配记录中，选择ann_date_r最新的记录
-                        # 按 ts_code, ann_date(当前), level_end_col 分组，保留ann_date_r最大的记录
-                        merged = merged.sort_values(['ts_code','ann_date', level_end_col, 'ann_date_r'])
-                        merged = merged.drop_duplicates(['ts_code','ann_date', level_end_col], keep='last')
-
-                        # 构建索引映射
-                        idx_map = {(row.ts_code, row.ann_date): j for j, row in merged.iterrows()}
-
-                        filled = 0
-                        # 向量化更新
-                        for idx, row in work.loc[remain].iterrows():
-                            key = (row['ts_code'], row['ann_date'])
-                            j = idx_map.get(key)
-                            if j is None:
-                                continue
-                            for k in key_fields:
-                                if pd.isna(work.at[idx, k]) and k in merged.columns and pd.notna(merged.at[j, k]):
-                                    # 【修复】数据类型转换，确保兼容性
-                                    value = merged.at[j, k]
-                                    try:
-                                        # 统一对所有字段进行智能类型转换
-                                        if k == 'conversion_status':
-                                            # 转换状态字段保持原样
-                                            work.at[idx, k] = value
-                                        else:
-                                            # 数值字段统一转换为numeric
-                                            work.at[idx, k] = pd.to_numeric(value, errors='coerce')
-                                        filled += 1
-                                    except Exception as e:
-                                        self.logger.warning(f"数据类型转换失败 idx={idx}, field={k}, value={value}: {e}")
-                                        continue
-                        return filled
-
-                    # 先当前季度 end_date 匹配，再前一季度 end_prev1，再前二季度 end_prev2
-                    fill_current = _apply_fill_batch('end_date')
-                    total_fill_count += fill_current
-
-                    # 检查是否还有需要填充的记录
-                    still_remain = work['data_source'].isin(['express','forecast']) & (
-                        work['revenue'].isna() | work['oper_cost'].isna() | work['operate_profit'].isna()
-                    )
-                    if still_remain.any():
-                        fill_prev1 = _apply_fill_batch('end_prev1')
-                        total_fill_count += fill_prev1
-
-                        still_remain = work['data_source'].isin(['express','forecast']) & (
-                            work['revenue'].isna() | work['oper_cost'].isna() | work['operate_profit'].isna()
-                        )
-                        if still_remain.any():
-                            fill_prev2 = _apply_fill_batch('end_prev2')
-                            total_fill_count += fill_prev2
-
-                    if total_fill_count:
-                        self.logger.info(f"历史PIT回填（批量查询+季度优先级）完成：共填充 {total_fill_count} 个字段值")
-
-        if total_fill_count:
-            self.logger.info(f"_fill_missing_from_report 总计填充：{total_fill_count} 个字段值")
-
+            batch = batch_report_df if batch_report_df is not None else work
+            if not batch.empty:
+                if 'data_source' in batch:
+                    batch = batch[batch.data_source.eq('report')]
+                sources.append(batch)
+        versions = {}
+        for source in sources:
+            if source is None or source.empty:
+                continue
+            for row in source.itertuples(index=False):
+                key = (row.ts_code, pd.Timestamp(row.end_date).date())
+                day = pd.Timestamp(row.ann_date).date()
+                if pd.isna(day):
+                    continue
+                versions.setdefault(key, {})[day] = row
+        for idx, code, end, announced in targets.itertuples():
+            end = pd.Timestamp(end).date()
+            announced = pd.Timestamp(announced).date()
+            missing = [f for f in fields if pd.isna(work.at[idx, f])]
+            for lag in (0, 1, 2):
+                period = end if not lag else self._prev_quarter_end(end, lag)
+                choices = versions.get((code, period), {})
+                visible = max((day for day in choices if day <= announced), default=None)
+                if visible is None:
+                    continue
+                for field in missing.copy():
+                    value = getattr(choices[visible], field, None)
+                    if pd.notna(value):
+                        work.at[idx, field] = value
+                        missing.remove(field)
+                if not missing:
+                    break
+        work.index = df.index
         return work
+
     @staticmethod
     def _prev_quarter_end(dt: pd.Timestamp | Any, k: int = 1) -> Any:
         """返回 dt 往前第 k 个季度的季末日期（保持 3/31, 6/30, 9/30, 12/31 格式）。

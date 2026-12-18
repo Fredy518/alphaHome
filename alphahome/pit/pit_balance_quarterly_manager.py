@@ -250,6 +250,32 @@ class PITBalanceQuarterlyManager(PITTableManager):
         ex_df = self.context.query_dataframe(ex_query, params)
 
         frames = []
+        # Keep manually verified filings reproducible without attributing the
+        # amounts to Tushare. Never suppress an earlier public filing merely
+        # because a vendor published a later version for that period.
+        if self._table_exists(PITConfig.PIT_SCHEMA, 'verified_issuer_balance'):
+            issuer_sql = f"""
+                SELECT v.ts_code, v.end_date, v.ann_date,
+                       v.ann_date AS source_ann_date, v.ann_date AS source_f_ann_date,
+                       v.received_at::timestamp AS source_update_time,
+                       md5(row_to_json(v)::text) AS source_version_hash,
+                       v.tot_assets AS total_assets, v.tot_liab AS total_liab,
+                       v.tot_equity AS total_hldr_eqy_exc_min_int,
+                       'report' AS data_source
+                FROM {PITConfig.PIT_SCHEMA}.verified_issuer_balance v
+                WHERE v.ann_date BETWEEN %s AND %s
+                  AND NOT EXISTS (
+                    SELECT 1 FROM {PITConfig.TUSHARE_SCHEMA}.fina_balancesheet s
+                    WHERE s.ts_code=v.ts_code AND s.end_date=v.end_date
+                      AND {public_date_sql('s')}=v.ann_date
+                      AND (s.report_type=1 OR s.report_type IS NULL)
+                  )
+            """
+            if ts_code:
+                issuer_sql += " AND v.ts_code = %s"
+            filings = self.context.query_dataframe(issuer_sql, params)
+            if filings is not None and not filings.empty:
+                frames.append(filings)
         if bs_df is not None and not bs_df.empty:
             bs_df = bs_df.copy()
             bs_df['data_source'] = 'report'  # 表级别标注
