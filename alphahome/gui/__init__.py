@@ -70,7 +70,7 @@ run_gui()
 ```
 
 ## 依赖要求
-- Python 3.10+
+- Python 3.11.5+
 - tkinter (Python标准库)
 - async-tkinter-loop (异步事件循环支持)
 """
