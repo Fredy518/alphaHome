@@ -559,6 +559,7 @@ class DatabaseOperationsMixin:
             return 0
 
         received_versions = df.attrs.get('received_source_versions')
+        selected_flags = df.attrs.get('financial_selected_flags')
         if received_versions is not None:
             # COPY needs the values, while the archive is written once in the
             # same transaction. Do not deep-copy it for every column/chunk.
@@ -689,6 +690,7 @@ class DatabaseOperationsMixin:
                         primary_keys=conflict_columns,
                         timestamp_column=timestamp_column,
                         received_versions=received_versions,
+                        selected_flags=selected_flags,
                     )
 
                     # 3. 从临时表插入/更新到目标表

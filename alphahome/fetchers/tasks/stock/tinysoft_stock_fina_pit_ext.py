@@ -36,7 +36,7 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
     name = "tinysoft_stock_fina_pit_ext"
     description = "获取财务时点一致性扩展字段（Tinysoft）"
     table_name = "fina_pit_ext"
-    primary_keys = ["ts_code", "trade_date", "finance_source", "metric_name"]
+    primary_keys = ["ts_code", "trade_date", "finance_source", "metric_name", "report_date"]
     date_column = "trade_date"
     default_start_date = "20000101"
     smart_lookback_days = 30
@@ -55,6 +55,7 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
 
     # 表42：股票.主要财务指标（少数关键指标，含预定义 field_id）
     # 表44：股票.合并资产负债表（完整报表，按中文列名匹配，field_id=None）
+    # 表46：合并利润分配表。保留累计口径，公布日可能属于后续重述。
     # 表48：股票.合并现金流量表（完整报表，按中文列名匹配，field_id=None）
     #   - 表44/48 的 metric_name 与 PIT pit_balance/pit_cashflow 字段名对齐，
     #     便于多源补缺脚本（scripts/analysis/pit_*_tinysoft_fill.py）直接复用。
@@ -82,6 +83,18 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
             ],
         },
         {
+            "finance_source": "report_46_income",
+            "table_id": 46,
+            "metric_defs": [
+                {"metric_name": "total_revenue", "field_id": None, "field_name": "营业总收入"},
+                {"metric_name": "revenue", "field_id": None, "field_name": "营业收入"},
+                {"metric_name": "operate_profit", "field_id": None, "field_name": "营业利润"},
+                {"metric_name": "total_profit", "field_id": None, "field_name": "利润总额"},
+                {"metric_name": "n_income", "field_id": None, "field_name": "净利润"},
+                {"metric_name": "n_income_attr_p", "field_id": None, "field_name": "归属于母公司所有者净利润"},
+            ],
+        },
+        {
             "finance_source": "report_48_cashflow",
             "table_id": 48,
             "metric_defs": [
@@ -103,7 +116,7 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
         "ts_code": {"type": "VARCHAR(15)", "constraints": "NOT NULL"},
         "tsl_code": {"type": "VARCHAR(20)"},
         "trade_date": {"type": "DATE", "constraints": "NOT NULL"},
-        "report_date": {"type": "DATE"},
+        "report_date": {"type": "DATE", "constraints": "NOT NULL"},
         "ann_date": {"type": "DATE"},
         "finance_source": {"type": "VARCHAR(40)", "constraints": "NOT NULL"},
         "metric_name": {"type": "VARCHAR(80)", "constraints": "NOT NULL"},
@@ -574,8 +587,12 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
             df["source_table_id"] = 42
         df["source_table_id"] = df["source_table_id"].apply(lambda x: self._parse_positive_int(x, 42))
 
-        df["report_date"] = df.get("report_date_raw", None).map(self._to_date)
-        df["ann_date"] = df.get("ann_date_raw", None).map(self._to_date)
+        if "report_date_raw" not in df:
+            raise ValueError("Tinysoft financial statement missing report_date")
+        df["report_date"] = df["report_date_raw"].map(self._to_date)
+        if df["report_date"].isna().any():
+            raise ValueError("Tinysoft financial statement invalid report_date")
+        df["ann_date"] = df.get("ann_date_raw", pd.Series(None, index=df.index, dtype=object)).map(self._to_date)
         df["trade_date"] = df["ann_date"].where(df["ann_date"].notna(), df["report_date"])
         df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce").dt.date
         df["report_date"] = pd.to_datetime(df["report_date"], errors="coerce").dt.date

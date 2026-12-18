@@ -215,6 +215,19 @@
                     ]
                 },
                 {
+                    "_comment": "表46合并利润分配表，累计口径，公布日可能对应重述",
+                    "finance_source": "report_46_income",
+                    "table_id": 46,
+                    "metric_defs": [
+                        {"metric_name": "total_revenue", "field_id": null, "field_name": "营业总收入"},
+                        {"metric_name": "revenue", "field_id": null, "field_name": "营业收入"},
+                        {"metric_name": "operate_profit", "field_id": null, "field_name": "营业利润"},
+                        {"metric_name": "total_profit", "field_id": null, "field_name": "利润总额"},
+                        {"metric_name": "n_income", "field_id": null, "field_name": "净利润"},
+                        {"metric_name": "n_income_attr_p", "field_id": null, "field_name": "归属于母公司所有者净利润"}
+                    ]
+                },
+                {
                     "_comment": "表48合并现金流量表，metric_name对齐pit.pit_cashflow_quarterly字段，用于多源补缺",
                     "finance_source": "report_48_cashflow",
                     "table_id": 48,

@@ -27,7 +27,11 @@ class TushareFinaIncomeTask(TushareTask):
     reject_conflicting_primary_keys = True
     archive_source_versions = True
     financial_revision_flag = "update_flag"
-    date_column = "f_ann_date"
+    # The VIP request window filters ann_date. Keep f_ann_date in the
+    # version key, but do not let it advance this request's watermark.
+    date_column = "ann_date"
+    default_page_size = 3000
+    smart_lookback_days = 30
     default_start_date = "19901231"  # 最早的财报日期
 
     # 2.自定义索引

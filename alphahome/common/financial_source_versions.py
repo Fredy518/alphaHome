@@ -58,6 +58,7 @@ def resolve_financial_source_versions(data, primary_keys, flag_column, timestamp
     repeated = data.duplicated(primary_keys, keep=False)
     selected = [data.loc[~repeated, payload_columns]]
     observations = []
+    documented = []
     for _, group in data.loc[repeated].groupby(primary_keys, dropna=False, sort=False):
         evidence = None
         payloads = group.drop_duplicates(subset=payload_columns)
@@ -80,6 +81,8 @@ def resolve_financial_source_versions(data, primary_keys, flag_column, timestamp
                 raise ValueError('financial_source_conflicting_revised_versions')
             chosen = revised
         selected.append(chosen[payload_columns])
+        if evidence is not None:
+            documented.append(chosen[primary_keys + [flag_column]])
         if len(group) > 1 and flag_column in group:
             # Retain every distinct response version, including the rejected
             # original. The database writer archives these in its transaction.
@@ -93,4 +96,23 @@ def resolve_financial_source_versions(data, primary_keys, flag_column, timestamp
     result = pd.concat(selected, ignore_index=True).sort_values(primary_keys, ignore_index=True)
     result.attrs.update(data.attrs)
     result.attrs['received_source_versions'] = observations
+    if primary_keys == ['ts_code', 'end_date', 'f_ann_date'] and flag_column in data:
+        # Carry compact evidence even for keys that appeared only once. JSON
+        # text survives DataFrame copies without duplicating a large object tree.
+        keys = data[primary_keys].copy()
+        flags = data[flag_column].astype('string').str.strip()
+        if not flags.isin(['0', '1']).all():
+            raise ValueError('financial_source_revision_flag_invalid')
+        keys['update_flag'] = flags
+        keys = keys.sort_values('update_flag').drop_duplicates(primary_keys, keep='last')
+        keys['issuer_verified'] = False
+        if documented:
+            overrides = pd.concat(documented).rename(columns={flag_column: 'update_flag'})
+            overrides['issuer_verified'] = True
+            keys = pd.concat([keys, overrides]).drop_duplicates(primary_keys, keep='last')
+        for key in ('end_date', 'f_ann_date'):
+            keys[key] = pd.to_datetime(keys[key].astype(str), errors='raise').dt.strftime('%Y-%m-%d')
+        if keys[primary_keys].isna().any().any() or keys.duplicated(primary_keys).any():
+            raise ValueError('financial_source_key_incomplete_or_ambiguous')
+        result.attrs['financial_selected_flags'] = keys.to_json(orient='records')
     return result

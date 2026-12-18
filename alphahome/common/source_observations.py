@@ -33,7 +33,7 @@ def _payload_sql(alias, columns):
 
 async def record_financial_observations(connection, *, target, resolved_table, temp_table,
                                       columns, primary_keys, timestamp_column,
-                                      received_versions=None):
+                                      received_versions=None, selected_flags=None):
     """Archive changed source values in the SAME transaction as their upsert.
 
     Initial retained values are seen now, not assigned an earlier receipt. An
@@ -49,14 +49,47 @@ async def record_financial_observations(connection, *, target, resolved_table, t
     incoming = _payload_sql('incoming', payload_columns)
     retained = _payload_sql('old', payload_columns)
     key_sql = _payload_sql('incoming', primary_keys)
+    flag_join = ''
+    archived = 'incoming_payload'
+    flag_select = ''
+    if getattr(target, 'financial_revision_flag', None):
+        if not selected_flags or list(primary_keys) != ['ts_code', 'end_date', 'f_ann_date']:
+            raise ValueError('financial_source_revision_metadata_missing')
+        # Serialize the preflight and write across independent SMART / FULL
+        # batches. An initial payload cannot replace a different retained row,
+        # including legacy rows whose historical flag is unknown.
+        await connection.execute('SELECT pg_advisory_xact_lock(hashtext($1))', resolved_table)
+        await connection.execute(f"""
+            CREATE TEMP TABLE "{temp_table}_flags" ON COMMIT DROP AS
+            SELECT * FROM jsonb_to_recordset($1::jsonb)
+            AS f(ts_code text,end_date date,f_ann_date date,update_flag text,issuer_verified boolean)
+        """, selected_flags)
+        flag_join = f' LEFT JOIN "{temp_table}_flags" f ON ' + ' AND '.join(
+            f'f."{key}"=incoming."{key}"' for key in primary_keys
+        )
+        problem = await connection.fetchrow(f"""
+            SELECT incoming.ts_code, incoming.end_date, incoming.f_ann_date, f.update_flag
+            FROM "{temp_table}" incoming LEFT JOIN {resolved_table} old ON {join}
+            {flag_join}
+            WHERE f.update_flag IS NULL OR f.update_flag NOT IN ('0','1')
+               OR (old.ts_code IS NOT NULL AND f.update_flag='0' AND NOT coalesce(f.issuer_verified,false)
+                   AND {retained} IS DISTINCT FROM {incoming})
+            LIMIT 1
+        """)
+        if problem:
+            raise ValueError(f'financial_initial_overwrite_or_missing_flag: {dict(problem)}')
+        flag_select = ', f.update_flag AS selected_flag'
+        archived = "incoming_payload || jsonb_build_object('update_flag',selected_flag)"
     sql=f"""
         WITH changed AS MATERIALIZED (
             SELECT {key_sql} AS business_key,{incoming} AS incoming_payload,
                    CASE WHEN old."{primary_keys[0]}" IS NOT NULL THEN {retained} END AS retained_payload
+                   {flag_select}
             FROM "{temp_table}" incoming LEFT JOIN {resolved_table} old ON {join}
+            {flag_join}
             WHERE old."{primary_keys[0]}" IS NULL OR {retained} IS DISTINCT FROM {incoming}
         ), observations AS (
-            SELECT business_key,incoming_payload AS payload,'incoming_received' AS role FROM changed
+            SELECT business_key,{archived} AS payload,'incoming_received' AS role FROM changed
             UNION ALL
             SELECT business_key,retained_payload,'pre_change_retained_snapshot' FROM changed WHERE retained_payload IS NOT NULL
         )

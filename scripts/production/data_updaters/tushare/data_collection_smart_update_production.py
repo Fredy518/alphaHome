@@ -640,6 +640,33 @@ class DataCollectionProductionUpdater:
             results = await self.execute_tasks_parallel(fetch_tasks)
             self.last_results = list(results)
             batch_success = self.evaluate_batch(fetch_tasks, results)
+            if batch_success and not self.dry_run:
+                from alphahome.common.financial_quality import SOURCE_TASKS, TASKS, check_recent_statements
+                if TASKS.intersection(fetch_tasks):
+                    # A vendor discrepancy calls for review. Keep the write
+                    # receipt and the independent validation outcome distinct.
+                    try:
+                        quality = await check_recent_statements(self.db_manager)
+                    except Exception as exc:
+                        quality = {"status": "unavailable", "error_type": type(exc).__name__}
+                    self.batch_outcome["financial_quality"] = quality
+                    if quality["status"] != "matched":
+                        logger.warning("财务三表对照需复核 %s", quality)
+                today = datetime.now().date()
+                if (today.weekday() == 4 and self.trigger_origin != "manual"
+                        and SOURCE_TASKS.issubset(fetch_tasks) and self.receipt_dir is not None
+                        and not (self.stop_event and self.stop_event.is_set())):
+                    from alphahome.common.financial_period_audit import weekly_review
+                    evidence = self.receipt_dir / "financial" / f"{self.run_id}.json"
+                    try:
+                        review = await asyncio.wait_for(
+                            weekly_review(self.db_manager, today, evidence), timeout=300
+                        )
+                    except Exception as exc:
+                        review = {"status": "unavailable", "error_type": type(exc).__name__}
+                    self.batch_outcome["financial_period_review"] = review
+                    if review["status"] != "matched":
+                        logger.warning("财务报告期复查 %s", review)
 
             # 统计结果
             for result in results:

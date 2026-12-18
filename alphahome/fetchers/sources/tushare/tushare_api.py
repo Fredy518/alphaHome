@@ -294,6 +294,8 @@ class TushareAPI:
 
         all_data: List[pd.DataFrame] = []
         offset = 0
+        receipts = params.pop("financial_page_receipts", None)
+        financial = api_name in {"income_vip", "balancesheet_vip", "cashflow_vip"}
 
         if max_pages is not None and max_pages < 1:
             raise ValueError("max_pages must be at least 1 when provided")
@@ -452,6 +454,23 @@ class TushareAPI:
 
                 columns = data.get("fields", [])
                 items = data.get("items", [])
+                if financial:
+                    keys = ["ts_code", "end_date", "f_ann_date"]
+                    page = pd.DataFrame(items, columns=columns)
+                    receipt = {
+                        "api": api_name, "offset": offset, "limit": effective_page_size,
+                        "rows": len(page), "page": request_count,
+                        **{k: params[k] for k in ("period", "start_date", "end_date",
+                                                  "ts_code", "report_type") if k in params},
+                    }
+                    if not page.empty and set(keys) <= set(page.columns):
+                        ids = page[keys]
+                        unique = len(ids.drop_duplicates())
+                        receipt.update(unique=unique, repeated=len(page) - unique,
+                                       first=ids.iloc[0].tolist(), last=ids.iloc[-1].tolist())
+                    self.logger.info("financial_page %s", receipt)
+                    if receipts is not None:
+                        receipts.append(receipt)
 
                 self.logger.debug(
                     f"TushareAPI.query ({api_name}): 第 {request_count} 次分页请求返回 {len(items)} 条记录."
