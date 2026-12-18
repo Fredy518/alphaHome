@@ -92,7 +92,7 @@ def test_missing_or_invalid_amount_cannot_certify_or_withdraw(amount):
 def test_delayed_reference_does_not_accept_unverified_latest_date():
     source = frame([('159205.SZ', '20260915', 1), ('159205.SZ', '20260916', 2)])
     official = frame([('159205.SZ', '20260915', 1)])
-    with pytest.raises(ValueError, match='reference_gap'):
+    with pytest.raises(ValueError, match=r'reference_gap: 159205\.SZ on 2026-09-16'):
         reconcile(source, official)
 
 
@@ -102,7 +102,8 @@ async def test_only_terminated_fund_can_omit_unreported_trailing_size(monkeypatc
     task = object.__new__(task_module.TushareFundShareTask)
     task.logger = Mock()
     task.db = AsyncMock()
-    task.db.fetch.return_value = ([{"ts_code": "159205.SZ", "due_date": pd.Timestamp("20260914")}]
+    task.db.fetch.return_value = ([{"ts_code": "159205.SZ", "due_date": pd.Timestamp("20260914"),
+                                   "delist_date": pd.Timestamp("20260916")}]
                                   if terminated else [])
     source = frame([("159205.SZ", "20260915", 1), ("159205.SZ", "20260916", 1),
                     ("159999.SZ", "20260916", 2)])
@@ -120,6 +121,41 @@ async def test_only_terminated_fund_can_omit_unreported_trailing_size(monkeypatc
     else:
         with pytest.raises(ValueError, match="reference_gap"):
             await task.fetch_batch(params)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("later_state", ["absent", "observed", "same_batch", "missing_report"])
+async def test_liquidation_before_delisting_is_independent_of_batch_end(monkeypatch, later_state):
+    task = object.__new__(task_module.TushareFundShareTask)
+    task.logger = Mock()
+    task.db = AsyncMock()
+    task.db.fetch.return_value = [{"ts_code": "159528.SZ", "due_date": pd.Timestamp("20261119"),
+                                  "delist_date": pd.Timestamp("20261130")}]
+    source = frame([("159528.SZ", "20261127", 732.08)])
+    daily = (ref.normalize_share_rows(frame([("159528.SZ", "20261130", 700)]))
+             if later_state == "same_batch" else ref.frame_empty())
+    daily.attrs["exchange_report_dates"] = [pd.Timestamp("20261127"), *daily.trade_date]
+    later = frame([("159528.SZ", "20261130", 700)]) if later_state == "observed" else ref.frame_empty()
+    later.attrs["exchange_report_dates"] = [] if later_state == "missing_report" else [pd.Timestamp("20261130")]
+    loader = Mock(side_effect=[daily, later])
+    monkeypatch.setattr(task_module.TushareTask, "fetch_batch", AsyncMock(return_value=source))
+    monkeypatch.setattr(task_module, "get_last_trade_day", AsyncMock(return_value="20261126"))
+    monkeypatch.setattr(task_module, "get_next_trade_day", AsyncMock(return_value="20261130"))
+    monkeypatch.setattr(task_module, "get_trade_cal", AsyncMock(return_value=pd.DataFrame(
+        {"cal_date": ["20261126", "20261127", "20261130"], "is_open": 1})))
+    monkeypatch.setattr(task_module, "load_szse_reference", loader)
+    params = ({"start_date": "20261127", "end_date": "20261130", "ts_code": "159528.SZ"}
+              if later_state == "same_batch" else {"trade_date": "20261127", "ts_code": "159528.SZ"})
+    if later_state != "absent":
+        with pytest.raises(ValueError, match="reference_gap"):
+            await task.fetch_batch(params)
+    else:
+        assert (await task.fetch_batch(params)).empty
+    assert "delist_date <= CURRENT_DATE" in task.db.fetch.call_args.args[0]
+    if later_state == "same_batch":
+        assert loader.call_count == 1
+    else:
+        assert loader.call_args.args == (pd.Timestamp("20261128"), pd.Timestamp("20261130"), ["159528.SZ"])
 
 
 def test_missing_reference_fails_closed():

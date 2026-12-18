@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from unittest.mock import AsyncMock, Mock
 
 import pandas as pd
@@ -6,6 +7,38 @@ import pytest
 
 from alphahome.common.constants import UpdateTypes
 from alphahome.fetchers.tasks.macro.allocation_markets import KeyedSeriesTask, YahooAllocationETF, yahoo_frame
+
+
+@pytest.mark.asyncio
+async def test_dollar_index_waits_for_its_own_session_close(monkeypatch):
+    from alphahome.fetchers.tasks.macro import allocation_sources as sources
+
+    ny = ZoneInfo("America/New_York")
+    def stamp(day, hour, minute=0):
+        return int(datetime(2026, 12, day, hour, minute, tzinfo=ny).timestamp())
+
+    payload = {
+        "meta": {"symbol": "DX-Y.NYB", "exchangeTimezoneName": ny.key,
+                 "currentTradingPeriod": {"regular": {"start": stamp(8, 0), "end": stamp(8, 23, 59)}}},
+        "timestamp": [stamp(7, 0), stamp(8, 0), stamp(8, 20, 58)],
+        "indicators": {"quote": [{"close": [104.64, 104.74, 104.71]}]},
+    }
+    monkeypatch.setattr(sources, "datetime", Mock(wraps=datetime))
+    sources.datetime.now.return_value = datetime(2026, 12, 8, 21, tzinfo=ny)
+    monkeypatch.setattr(sources, "yahoo_history", lambda *args: payload)
+    params = dict(symbol="DX-Y.NYB", start_date="20261207", end_date="20261209")
+    frame = await sources.YahooGlobalReference.fetch_batch(None, params)
+    assert list(zip(frame.date, frame.value)) == [(date(2026, 12, 7),104.64)]
+    # Conflicting bars for a completed session still require investigation.
+    sources.datetime.now.return_value = datetime(2026, 12, 9, 8, tzinfo=ny)
+    with pytest.raises(ValueError, match="Duplicate observation dates"):
+        await sources.YahooGlobalReference.fetch_batch(None, params)
+
+    payload["meta"]["currentTradingPeriod"]["regular"] = {"start": stamp(8, 9, 30), "end": stamp(8, 16)}
+    payload["meta"]["regularMarketTime"] = stamp(8, 20, 58)
+    payload["timestamp"][1] = stamp(8, 9, 30)
+    frame = await sources.YahooGlobalReference.fetch_batch(None, params)
+    assert list(zip(frame.date, frame.value)) == [(date(2026, 12, 7),104.64),(date(2026, 12, 8),104.74)]
 
 
 def test_yahoo_distributions_are_distinct_from_split_adjusted_close():

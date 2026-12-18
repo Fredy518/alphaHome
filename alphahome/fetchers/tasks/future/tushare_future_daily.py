@@ -24,6 +24,16 @@ from ...sources.tushare.batch_utils import generate_natural_day_batches
 # logger = logging.getLogger(__name__)
 
 
+def _valid_daily_range(df: pd.DataFrame) -> pd.Series:
+    """中金所无成交且沿用昨收时，源端没有开盘价和日内高低价。"""
+    no_trades = (
+        df["volume"].eq(0) & df["amount"].eq(0)
+        & df[["open", "high", "low"]].isna().all(axis=1)
+        & df["close"].eq(df["pre_close"]) & df["close"].gt(0)
+    )
+    return df["high"].ge(df["low"]).fillna(False) | no_trades.fillna(False)
+
+
 @task_register()
 class TushareFutureDailyTask(TushareTask):
     """获取中金所（CFFEX）期货及期权日线行情数据"""
@@ -126,7 +136,7 @@ class TushareFutureDailyTask(TushareTask):
         lambda df: df['ts_code'].notna(),
         lambda df: df['trade_date'].notna(),
         lambda df: df['close'] > 0,
-        lambda df: df['high'] >= df['low'],
+        _valid_daily_range,
         lambda df: df['volume'] >= 0,
         lambda df: df['amount'] >= 0,
         lambda df: df['oi'] >= 0, # 持仓量不能为负

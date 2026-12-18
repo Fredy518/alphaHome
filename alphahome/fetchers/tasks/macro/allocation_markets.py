@@ -102,6 +102,18 @@ def yahoo_frame(result, start, end, *, etf):
     for col in ["value", "adjusted_close"] if etf else ["value"]:
         if not np.isfinite(frame[col]).all() or (frame[col] <= 0).any():
             raise ValueError(f"Invalid {col} for {meta['symbol']}")
+    if not etf and frame.date.duplicated().any():
+        # Some reference indices append the after-hours live quote to a
+        # complete regular-session bar. Only discard that identifiable quote.
+        session = meta.get("currentTradingPeriod", {}).get("regular", {})
+        live = meta.get("regularMarketTime")
+        opened, closed = session.get("start"), session.get("end")
+        if live is not None and opened is not None and closed is not None and live > closed:
+            timestamps = pd.Series(result["timestamp"])
+            day = datetime.fromtimestamp(live, clock).date()
+            pair = timestamps.loc[frame.index[frame.date.eq(day)]]
+            if len(pair) == 2 and set(pair) == {opened, live}:
+                frame = frame.drop(pair[pair.eq(live)].index)
     if frame.date.duplicated().any():
         raise ValueError(f"Duplicate observation dates for {meta['symbol']}")
     frame["series_id"] = meta["symbol"]

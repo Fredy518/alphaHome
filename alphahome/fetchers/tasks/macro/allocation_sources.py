@@ -218,6 +218,18 @@ class YahooGlobalReference(KeyedSeriesTask):
         if start > end:
             return pd.DataFrame()
         result = await asyncio.to_thread(yahoo_history, symbol, start, end)
+        # Yahoo can append a live quote alongside the dated bar, e.g. DXY is
+        # still trading after US equities close. Neither is final for that day.
+        session = result["meta"].get("currentTradingPeriod", {}).get("regular", {})
+        if session.get("start") and session.get("end"):
+            zone = ZoneInfo(result["meta"]["exchangeTimezoneName"])
+            if ny.timestamp() < session["end"]:
+                session_date = datetime.fromtimestamp(session["start"], zone).date()
+                end = min(end, (session_date - timedelta(days=1)).strftime("%Y%m%d"))
+        else:
+            end = min(end, (ny.date() - timedelta(days=1)).strftime("%Y%m%d"))
+        if start > end:
+            return pd.DataFrame()
         frame = yahoo_frame(result, start, end, etf=False)
         if frame.empty and (pd.Timestamp(end) - pd.Timestamp(start)).days >= 30:
             raise ValueError(f"No completed daily observations for {symbol}")

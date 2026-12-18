@@ -62,6 +62,7 @@ def load_szse_reference(start_date, end_date, codes: Iterable[str]) -> pd.DataFr
         raise ValueError('fund_share_unsupported_szse_product')
     start, end = pd.Timestamp(start_date).normalize(), pd.Timestamp(end_date).normalize()
     frames = []
+    report_dates = set()
     for prefix in sorted(prefixes):
         current = start
         while current <= end:
@@ -84,6 +85,7 @@ def load_szse_reference(start_date, end_date, codes: Iterable[str]) -> pd.DataFr
                 # Do not coerce malformed date/value rows away as missing history.
                 if report[list(required)].isna().any().any():
                     raise ValueError('fund_share_exchange_export_incomplete')
+                report_dates.update(pd.to_datetime(report['日期'], errors='raise').dt.normalize())
                 report['ts_code'] = report['基金代码'].str.strip().str.zfill(6) + '.SZ'
                 report = report[report['ts_code'].isin(codes)].copy()
                 report['trade_date'] = report['日期']
@@ -91,9 +93,10 @@ def load_szse_reference(start_date, end_date, codes: Iterable[str]) -> pd.DataFr
                     lambda value: Decimal(value.replace(',', '')) / Decimal(10000))
                 frames.append(report[[*KEYS, 'fd_share']])
             current = stop + pd.Timedelta(days=1)
-    if not frames:
-        return pd.DataFrame(columns=[*KEYS, 'fd_share'])
-    return normalize_share_rows(pd.concat(frames, ignore_index=True))
+    result = normalize_share_rows(pd.concat(frames, ignore_index=True)) if frames else frame_empty()
+    # A single-code request can match no rows in an otherwise populated daily report.
+    result.attrs['exchange_report_dates'] = sorted(report_dates)
+    return result
 
 
 def reconcile_share_dates(data, reference, open_days, start_date, end_date, *, retain_unreferenced=False,
@@ -175,8 +178,10 @@ def reconcile_share_dates(data, reference, open_days, start_date, end_date, *, r
         observed = in_range[in_range.ts_code == code]
         interior = observed[observed.trade_date >= group.trade_date.min()]
         certified_closed = {pd.Timestamp(item['supplier_date']) for item in closed_evidence if item['ts_code'] == code}
-        if not set(interior.trade_date).issubset(set(group.trade_date) | certified_closed):
-            raise ValueError('fund_share_exchange_reference_gap')
+        missing = sorted(set(interior.trade_date) - set(group.trade_date) - certified_closed)
+        if missing:
+            dates = ', '.join(day.date().isoformat() for day in missing)
+            raise ValueError(f'fund_share_exchange_reference_gap: {code} on {dates}')
     other = source[~etf_mask & source.trade_date.between(start, end)]
     # The provider can carry pre-listing subscription shares which do not yet
     # appear in exchange trading reports. Preserve those raw labels explicitly
