@@ -35,6 +35,7 @@ TARGET_TO_TASK = {
     "industry_classification": "pit_industry_classification",
     "stock_fttm": "pit_stock_fttm_monthly",
     "stock_consensus_fy": "pit_stock_consensus_fy_monthly",
+    "earnings_revision": "pit_earnings_revision_monthly",
     "industry_fttm": "pit_industry_fttm_monthly",
     "industry_fapi": "pit_industry_fapi_monthly",
     "index_fttm": "pit_index_fttm_monthly",
@@ -52,6 +53,7 @@ DEFAULT_TARGET_ORDER = [
     "industry_classification",
     "stock_fttm",
     "stock_consensus_fy",
+    "earnings_revision",
     "financial_indicators",
     "industry_fttm",
     "industry_fapi",
@@ -328,6 +330,9 @@ class PITDataUpdateCoordinator:
 
     async def update_stock_consensus_fy(self, mode: str = "incremental", **kwargs):
         return await self._run_target("stock_consensus_fy", self._update_type_from_mode(mode), kwargs)
+
+    async def update_earnings_revision(self, mode: str = "incremental", **kwargs):
+        return await self._run_target("earnings_revision", self._update_type_from_mode(mode), kwargs)
 
     async def update_industry_fttm(self, mode: str = "incremental", **kwargs):
         return await self._run_target("industry_fttm", self._update_type_from_mode(mode), kwargs)

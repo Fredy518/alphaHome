@@ -679,6 +679,9 @@ class IndustryFTTMCalculator:
             reasons: list[str] = []
             if pd.isna(row["revision_rate"]):
                 reasons.append("no_comparable_revision")
+            elif pd.Timestamp(row["obs_date"]).month == 1:
+                # January's new reports cannot match the prior report year in v1.
+                reasons.append("year_roll_unobservable_v1")
             if (
                 int(row["revision_comparable_stock_count"])
                 < threshold.min_covered_stocks

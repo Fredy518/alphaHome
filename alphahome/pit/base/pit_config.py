@@ -265,6 +265,16 @@ class PITConfig:
                 'pit_stock_fttm_monthly',
             ],
         },
+        'pit_earnings_revision_monthly': {
+            'description': '指数与申万一级同机构盈利修正和广度',
+            'source_tables': ['rawdata.stock_report_rc', 'rawdata.index_weight', 'rawdata.index_swmember'],
+            'key_fields': ['obs_date', 'universe_type', 'universe_code'],
+            'data_fields': ['revision_rate', 'revision_breadth', 'is_revision_eligible', 'revision_version'],
+            'has_historical_data': True,
+            'supports_incremental': True,
+            'snapshot_mode': True,
+            'standard_data_source': False,
+        },
         'pit_stock_consensus_fy_monthly': {
             'description': '个股固定财年分析师一致预期月末PIT快照',
             'source_tables': ['rawdata.stock_report_rc'],
@@ -311,6 +321,7 @@ class PITConfig:
         'pit_etf_index_members_monthly': 5000,
         'pit_etf_index_fapi_monthly': 1000,
         'pit_stock_consensus_fy_monthly': 5000,
+        'pit_earnings_revision_monthly': 1000,
         'pit_earnings_surprise_annual': 5000,
     }
     

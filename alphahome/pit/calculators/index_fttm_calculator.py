@@ -622,6 +622,10 @@ class IndexFTTMCalculator:
             reasons: list[str] = []
             if pd.isna(row["revision_rate"]):
                 reasons.append("no_comparable_revision")
+            elif pd.Timestamp(row["obs_date"]).month == 1:
+                # v1 fixes target years to the report year. All new January
+                # reports fall out of that join. Keep the raw series for audit.
+                reasons.append("year_roll_unobservable_v1")
             if (
                 int(row["revision_comparable_stock_count"])
                 < threshold.min_covered_stocks

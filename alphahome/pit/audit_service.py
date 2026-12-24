@@ -695,6 +695,19 @@ class PITAuditService:
                 coverage_period,
             )
             return int(row["cnt"] or 0) if row else 0
+        if denominator == "matched_index_or_sw_l1_months":
+            if not coverage_period:
+                return 0
+            from .pit_index_fttm_manager import IMPORTANT_INDEX_SPECS
+
+            row = await self.db.fetch_one(
+                """SELECT COUNT(DISTINCT l1_code) AS n FROM rawdata.index_swmember
+                   WHERE in_date <= $1 AND (out_date IS NULL OR out_date >= $1)""",
+                coverage_period,
+            )
+            return int(row["n"] or 0) + sum(
+                s.first_valid_weight_date <= coverage_period for s in IMPORTANT_INDEX_SPECS
+            )
         if denominator == "configured_index_fttm_universes":
             if not coverage_period:
                 return 0
@@ -1159,6 +1172,22 @@ class PITAuditService:
     ) -> Dict[str, Any]:
         if not coverage_period or not await self._relation_exists(contract.output_table):
             return {}
+        if contract.domain == "earnings_revision":
+            row = await self.db.fetch_one(
+                """SELECT count(*) AS row_count,
+                          count(*) FILTER (WHERE is_revision_eligible) AS eligible_count,
+                          count(*) FILTER (WHERE new_report_pairs=0) AS no_new_report_count,
+                          count(*) FILTER (WHERE source_max_report_date>obs_date
+                              OR previous_member_date>start_date OR current_member_date>obs_date) AS late_source_count,
+                          count(*) FILTER (WHERE is_revision_eligible AND (
+                              new_report_pairs=0 OR matched_stocks=0 OR opening_np<=0
+                              OR abs(revision_rate-(closing_np/nullif(opening_np,0)-1))>1e-9
+                              OR abs(revision_breadth-(up_stocks-down_stocks)::float8/
+                                     nullif(matched_stocks,0))>1e-9)) AS inconsistent_count
+                   FROM pit.pit_earnings_revision_monthly WHERE obs_date=$1""",
+                coverage_period,
+            )
+            return dict(row or {})
         if contract.domain == "stock_fttm":
             return await self._stock_fttm_audit_details(contract, coverage_period)
         if contract.domain == "industry_fttm":
