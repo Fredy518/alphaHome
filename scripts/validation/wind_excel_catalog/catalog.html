@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
+<title>Wind Excel 数据目录</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#182f41;background:#f3f6f7;font:14px/1.55 "Microsoft YaHei UI",sans-serif}
+header{background:#102e40;color:white;padding:25px 4vw 22px}header small{color:#8fd6cf;letter-spacing:1px}h1{margin:4px 0;font-size:28px}header p{margin:7px 0 0;color:#d4e1e5}main{margin:18px 4vw 40px}
+button,input,select{font:inherit;border:1px solid #ccd9df;background:white;color:inherit;padding:8px 12px;border-radius:6px}button,select{cursor:pointer}button:hover{border-color:#077365}button.active,.copy{color:#fff;background:#06685f;border-color:#06685f}
+nav,.filters,.footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}input{min-width:240px;flex:1}select{max-width:230px}small,.muted{color:#566d7b}section,details,dialog{border:1px solid #dce5e8;border-radius:9px;background:white}
+section{overflow:auto;max-height:62vh}table{border-collapse:separate;border-spacing:0;text-align:left;width:100%}td,th{padding:10px 13px;border-bottom:1px solid #e3ebef}th{font-size:13px;white-space:nowrap;background:#e4eef0;color:#2f505f;position:sticky;top:0;z-index:1}
+tbody tr[data-i]{cursor:pointer}tbody tr[data-i]:hover{background:#edf8f5}
+td:nth-child(1),td:nth-child(4){white-space:nowrap}td:last-child{max-width:320px}code,pre{font:13px/1.65 Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+.status{font-weight:bold;color:#866013}.ok{color:#00645b}.bad{color:#9b4340}.title{background:none;border:0;padding:0;text-align:left;color:#125f84;font-weight:600}.footer{justify-content:space-between;margin:11px 0}details{padding:12px 16px;margin:10px 0}summary{cursor:pointer;font-weight:600}dialog{width:min(730px,96vw);color:inherit;padding:22px;max-height:93vh;overflow:auto}dialog::backdrop{background:#112c3b70}h2{font-size:20px;margin:4px 0 10px}pre{background:#f2f6f7;padding:10px;border-radius:6px;max-height:190px;overflow:auto}#close{float:right}.copy{padding:4px 10px;font-size:12px;margin-left:10px}#message{color:#06685f}
+@media(max-width:800px){td,th{padding:9px}main{margin:12px}header{padding:16px}.filters>*{flex:1}table{min-width:810px}}
+</style>
+<style>#states button{padding-inline:9px}#states{gap:6px}</style>
+<header><small>ALPHAHOME　 /　 WIND EXCEL 0.3.0　 /　 2026.12.24</small>
+<h1>Wind Excel 数据目录</h1><p id="intro"></p></header>
+<main>
+<nav id="states"></nav>
+<div id="p0Note" hidden>
+<p><strong>低用量采集　·　2026 年 12 月 24 日</strong>　下表包括上批 10 条和本轮 20 条查询，其中海外 FY1 预测 PE 和净利润各有两个空白样本。后续快照仅使用有数值的组合。额度以 Wind 统计为准。</p>
+<details open><summary>三项采集结果与调用范围</summary>
+<p><strong>中债指数</strong>　新综合和国债总指数两期的久期、凸性均与中债现金流法数值吻合。插件直取的指数到期收益率、待偿期仍待确认。6 个中债 EDB 代码为国开债与 AAA 企业债曲线，利差由同日同期限曲线相减得到。</p>
+<p><strong>海外指数</strong>　标普 500 与恒生指数的滚动 PE、市净率、近十二个月股息率均有两个截面，另核对了 12 月 18 日序列末值。预测指标留空。</p>
+<p><strong>宏观金融</strong>　ISM 制造业和服务业 PMI、人民币财政性存款、社融政府债券当月值和初值均已核对名称、频率和单位。月末表示观察期。2026 年 11 月政府债券两项相差 43 亿元。</p>
+<p>先用 <code>wind.snapshot_plan("credit_curve","2026-12-18")</code> 离线检查。债指、海外、曲线和宏观每期分别为 4、6、6 和 5 个单值。选择“样本可取”可检索包含首轮在内的成功记录。</p></details>
+</div>
+<div id="revisionNote" hidden>
+<p><strong>盈利修正建议按共同成分、同一机构、同一财年和同一时间权重计算。</strong> 新增 11 个 Wind 单值用于核验事件。下方 58 个月的独立检验使用 AlphaDB 研报，没有批量调用 Wind。</p>
+<details open><summary>Wind 实测　·　从滚动利润中分离时间与调样影响</summary>
+<p id="revMethod"></p>
+<div style="overflow:auto"><table><thead><tr><th>指数</th><th>相邻交易日</th><th>原始 FTM</th><th>时间贡献</th><th>扣时间后</th><th>共同成分变化</th><th>处理依据</th></tr></thead><tbody id="revEvents"></tbody></table></div>
+<p>3 月 5 日申万行业归属已变，扣除时间后仅降 0.017%。3 月 6 日降 0.870%，若按这天移出万辰集团，期初减去 19.764 亿元后剩余约 −0.025%。实际生效日和个股汇总口径未获确认，回测可将两日都留空。沪深 300 调样缺少同口径个股贡献，不能用本地估算填补。</p>
+<p>时间贡献以期初总额为分母。共同成分变化以剔除移出股后的期初利润为分母，仍含机构覆盖变化。空白表示缺少可比输入。</p></details>
+<details open><summary>AlphaDB 独立检验　·　2022 年 1 月至 2026 年 10 月</summary>
+<p id="revRule"></p>
+<div style="overflow:auto"><table><thead><tr><th>指数</th><th>月数</th><th>入选股中位数</th><th>原始值反向</th><th>扣时间后反向</th><th>再固定股票后反向</th><th>改为 5 家后反向</th></tr></thead><tbody id="revStats"></tbody></table></div>
+<p>反向指相对三家机构门槛的修正率一正一负，零值不计。57 个反向样本均为本地原始利润上升、匹配后预期下调。若要求两个变化幅度都至少为 0.1%，两指数分别有 15 和 16 个月反向。</p>
+<p>若仅保留月末名单不变的月份，扣时间后的方向与同机构修正率相反的次数为沪深 300 的 3/46、申万食品饮料的 5/44。仅作近似对照，不能据此认定有收益预测能力。</p></details>
+<details><summary>查看月度修正率　·　切换指数与最低共同机构数</summary>
+<p><label>指数 <select id="revIdx"><option value="000300.SH">沪深300</option><option value="801120.SI">申万食品饮料</option></select></label>　<label>每股最低共同机构数 <select id="revMin"><option>1</option><option selected>3</option><option>5</option></select></label>　<strong id="revCount"></strong></p>
+<section><table><thead><tr><th>观测月末</th><th>调入 / 调出</th><th>原始变化</th><th>扣时间后</th><th>再固定股票</th><th>同机构修正率</th><th>入选 / 共同股</th><th>上调 / 下调</th></tr></thead><tbody id="revSeries"></tbody></table></section>
+<p>以当月末为观察日，只使用报告日期不晚于该日的预测。上调与下调按股票计数，未变也计入入选数。切换只在本地计算。</p></details>
+<p id="revLimit"></p></div>
+<div id="ftmNote" hidden>
+<p><strong>FTM 预测 PE 可用于探索性回测。</strong> 本轮新增 23 条 WSS 单值。合并已有数据后共 17 个指数日期样本，13 个可复算利润，10 个可构造同口径估值。下表均为相邻交易日的相对变化。</p>
+<details open><summary>年报期与跨年　·　FY1 和 FTM 对比</summary>
+<div style="overflow:auto"><table><thead><tr><th>指数</th><th>交易日</th><th>FY1 利润</th><th>FTM 利润</th><th>时间贡献</th><th>剩余贡献</th><th>FY1 PE</th><th>FTM PE</th></tr></thead><tbody id="ftmReturns"></tbody></table></div>
+<p>时间贡献固定期末预测，只改变日历权重。剩余贡献还包括预测覆盖和成分变化，不能直接视为机构修正。2025 年报窗口只核验利润连续性，空白处没有完整输入。</p></details>
+<details><summary>用 13 个样本检验自然日权重　·　金额为亿元，误差为元</summary>
+<p id="ftmFormula"></p>
+<div style="overflow:auto"><table><thead><tr><th>指数</th><th>交易日</th><th>本年 / 次年</th><th>次年权重</th><th>本年预测</th><th>次年预测</th><th>实测 FTM</th><th>复算 FTM</th><th>绝对误差</th></tr></thead><tbody id="ftmFit"></tbody></table></div>
+<p>2024 年 7 月 1 日为闰年第 183 天，两年各占一半。12 月 31 日次年占 100%。切换是这两只指数的样本现象，具体年份需另核。</p></details>
+<details><summary>构造 FTM PE　·　同源分子与本地市值对照</summary>
+<p>构造值 = 同日 FY1 PE × FY1 预测净利润 ÷ FTM 预测净利润。另用同日 FY2 估值与利润复算。两套分子都可取的 4 个样本，PE 最大差异小于 0.00003 倍。未取得 Wind 原生 FTM PE 作为独立对照。</p>
+<div style="overflow:auto"><table><thead><tr><th>指数</th><th>交易日</th><th>FY1 法（倍）</th><th>FY2 法（倍）</th><th>本地市值法（倍）</th><th>FY1 法相对本地偏差</th></tr></thead><tbody id="ftmPe"></tbody></table></div>
+<p>本地市值法采用 AlphaDB 总市值除以同一 FTM 利润。申万食品饮料有明显口径差，回测不可在两种分子间切换。空白表示未取到可比输入。</p></details>
+<p id="ftmCaution"></p>
+</div>
+<div id="rollNote" hidden>
+<p><strong id="rollVerdict"></strong></p>
+<details open><summary>换年会把多大的变化带进回测？</summary>
+<p>两个年度的 4 月 30 日和 5 月 6 日均为相邻交易日。直接比较用节后 FY1 除以节前 FY1 再减一。换年对齐把分母改为节前 FY2。空缺表示未取该值。</p>
+<div style="overflow:auto"><table><thead><tr><th>窗口</th><th>指数</th><th>利润直接比较</th><th>利润换年对齐</th><th>PE 直接比较</th><th>PE 换年对齐</th></tr></thead><tbody id="rollWindows"></tbody></table></div>
+<p id="rollRule"></p></details>
+<details><summary>年报披露进度与单日实测　·　净利润单位为亿元</summary>
+<div style="overflow:auto"><table><thead><tr><th>交易日</th><th>指数</th><th>已披露 / 有日期 / 名单</th><th>FY1 利润</th><th>FY2 利润</th><th>FY1 PE</th><th>FY2 PE</th></tr></thead><tbody id="rollPoints"></tbody></table></div>
+<p>按本地名单和年报实际披露日期计数，统计包含当日。申万名单有部分公司缺少披露日，不能据此断定未披露。4 月 30 日按可核对公司的上一财年归母净利润合计作参照，四组样本中 FY1 都比 FY2 更接近该值。两套来源覆盖可能不同。</p>
+<p id="rollMethod"></p><p id="rollSources"></p></details>
+<p id="rollLimit"></p>
+</div>
+<div id="historyNote" hidden>
+<p><strong>预测 PE 可用于探索性回测，不能把指数预测利润总额变化直接当作盈利修正。</strong> 2026 年 12 月 23 日回查了 24 个单值。尚无当时留存的同日 Wind 快照，无法排除回填或修订。</p>
+<details open><summary>两次跨年与两个调样窗口　·　相邻交易日变化</summary>
+<div style="overflow:auto"><table><thead><tr><th>指数</th><th>期初 → 期末</th><th>FY1 利润变化</th><th>预测 PE 变化</th><th>期末 FY1 比期初 FY2</th><th>指数涨跌</th></tr></thead><tbody id="eventRows"></tbody></table></div>
+<p>空缺表示未取该项。2026 年首个交易日的 FY1 更接近上年末 FY1。跨年不能预设预测年度切换，滚动前要先核对目标财年。</p></details>
+<details><summary>如何识别成分变化　·　市值核对与两种情景</summary>
+<p>预测 PE 乘同日 FY1 净利润得到隐含市值。沪深 300 在 2025 年 12 月 15 日换入、换出各 11 只。按当日新成分总市值比较，偏差为 <strong id="newGap"></strong>。若按同日价格换回旧成分，偏差为 <strong id="oldGap"></strong>。该对照支持成分口径已更新，无法证明盈利预测当时可见。</p>
+<p>万辰集团的行业归属于 2026 年 3 月 5 日从食品饮料转至商贸零售。两套总市值水平有差异，故比较单日变动金额。下表单位为亿元。</p>
+<div style="overflow:auto"><table><thead><tr><th>日期</th><th>隐含市值变动</th><th>保留万辰</th><th>当日移出万辰</th><th>更接近</th></tr></thead><tbody id="bridgeRows"></tbody></table></div>
+<p id="basketMethod"></p>
+<p>预测修正应对齐预测年度、固定成分和覆盖范围。做不到时，标记或剔除跨调样窗口，另测剔除前后的结果。交易至少滞后一日只能降低同日使用风险，无法消除历史回填。</p>
+<p id="historySources"></p></details>
+</div>
+<div id="indexNote" hidden>
+<p><strong>新增 24 条单值公式，20 条可取。</strong>下方显示可取样本，含 3 条核对指数身份的简称。取数日为 2026 年 12 月 23 日，样本日为 11 月 18 日和 12 月 18 日。公式数不代表实际扣量。</p>
+<details><summary>用已有样本复算的 7 项结果　·　无额外取数</summary>
+<div style="overflow:auto"><table><thead><tr><th>指数</th><th>计算项目</th><th>结果</th><th>计算口径</th></tr></thead><tbody id="metrics"></tbody></table></div>
+<p>同日预测增幅取 12 月 18 日 FY2 ÷ FY1 − 1。月变化与国债区间收益取 12 月 18 日数值 ÷ 11 月 18 日数值 − 1。可在 Excel 的“指数专题”工作表查看输入值和公式。</p></details>
+<details><summary>4 条报错及使用限制</summary>
+<p id="indexErrors"></p>
+<p>预测市盈率用同日不同预测年度的净利润交叉复算。两只债指的久期和凸性样本与中债现金流法数值吻合。财富、净价和全价指数的收益差不等于到期收益率。</p></details>
+</div>
+<div id="focusNote" hidden>
+<p><strong>按研究问题选一组，单个观察时点只需 2 或 4 个数。</strong>这里只展示已有的单日样本。数据点是预期返回的数值个数，Wind 实际扣量以账号规则为准。浏览、筛选、复制均不会取数。</p>
+<p>盈利预期优先按月比较同一预测财年，指数成分变化也会影响总额。债券指数久期与凸性用于观察利率敏感度。海外估值应比较各指数自身的历史，先核对市盈率计算口径。</p>
+</div>
+<div class="filters">
+<input type="search" id="q" aria-label="搜索" placeholder="搜索字段、含义、代码，如 净利润 FY1、沪深、110011.OF">
+<select id="api" aria-label="接口"><option value="">所有接口</option></select>
+<select id="cat" aria-label="类别"><option value="">全部类别</option></select>
+<button id="reset">重置</button></div>
+<section id="grid"><table><thead><tr><th>状态</th><th>查询项目</th><th>字段 / 指标</th><th>样本代码</th><th>接口</th><th>样本返回或区间末值</th></tr></thead><tbody id="rows"></tbody></table></section>
+<div class="footer"><span id="found"></span><span class="muted">点击查询项目查看参数、样本、风险和代码</span></div>
+<details><summary id="checktitle"></summary><div style="overflow:auto"><table><thead><tr><th>核对结果</th><th>项目</th><th>实测值</th><th>对照值</th><th>核对口径</th></tr></thead><tbody id="checks"></tbody></table></div></details>
+<details><summary>怎么使用这些结果</summary>
+<p>以本机已登录的 Wind Excel 插件实测，按公式去重。相同字段用于不同证券、日期、参数或接口时分列。字段中文名是研究用途说明，未返回的名称仅代表探测目标。未覆盖全部授权指标。各结果仅说明本次样本，未认证历史回测时点、全部单位和授权范围。</p>
+<p>“样本可取”通过了本次基本检查。“需复核”包含可疑零值、日期错位和口径不一致。“空白”和“报错”可能与指标名、产品、日期、参数或账号有关。“对照项”使用故意设置的无效字段。</p>
+<p>调用示例需先执行 <code>import wind_excel as wind</code>。EDB 依赖单元格批注，请用 Python 调用。RTD 仅实测盘后快照。历史经理用 fund_fundmanageroftradedate，报告期请另查公告日期。基金市值可能跨份额共用，切勿重复加总。</p>
+<p>优先复用 AlphaDB 的常规行情、个股和行业月度预期、基金资产配置及债券分类、已有的波动率指数。只在需要特定口径或补缺时调用 Wind。基金全部持仓、全期权链、逐笔及大规模分钟数据不列入常规探索。此前的持仓查询只保留历史记录。</p>
+</details>
+</main>
+<dialog id="drawer"><button id="close">关闭</button><div id="detail"></div><span id="message"></span></dialog>
+<script id="payload" type="application/json">__WIND_JSON__</script>
+<script>
+const $=id=>document.getElementById(id),{rows,checks,derived,history:review,rollover,ftm,revision}=JSON.parse($('payload').textContent);
+const revTab="盈利修正",revRows=rows.filter(r=>r.batch===revTab).sort((a,b)=>a.period.localeCompare(b.period));
+const add=(p,t,s,c)=>{let a=document.createElement(t);if(c)a.className=c;if(s!=null)a.textContent=s;p.append(a);return a}
+const clip=(x,n)=>{let v=String(x??"—");return v.length>n?v.slice(0,n)+"…":v};
+const fmt=x=>typeof x==="number"?x.toLocaleString("zh-CN",{maximumFractionDigits:8}):x??"—";
+const uniq=k=>[...new Set(rows.map(r=>r[k]))];
+const focus="小用量精选";
+const topic="指数专题";
+const hist="历史有效性";
+const roll="FY1切换";
+const ftmTab="FTM核验";
+const ftmRows=rows.filter(r=>r.batch===ftmTab).sort((a,b)=>a.period.localeCompare(b.period)||a.code.localeCompare(b.code));
+$("ftmFormula").textContent=ftm.method;
+$("ftmCaution").textContent=ftm.caution;
+const fixed=(x,n=4)=>x==null?"—":x.toFixed(n);
+const percent=x=>x==null?"—":(x*100).toFixed(3)+"%";
+function recordLine(id,items,col){
+ const tr=add($(id),"tr");
+ items.forEach((v,j)=>add(tr,"td",v,j===col?"ok status":""));
+}
+$("revMethod").textContent=revision.method;
+$("revRule").textContent=revision.rule;
+$("revLimit").textContent=revision.limit;
+for(const w of revision.windows)recordLine("revEvents",[w.name,w.start+" → "+w.end,...[w.raw,w.time,w.ex_time,w.common_rate].map(percent),w.policy],5);
+for(const r of revision.stats)recordLine("revStats",[r.name,r.n,r.common,r.raw,r.flat,r.names,r.five],3);
+function drawRevisions(){
+ const sample=revision.monthly.filter(x=>x.code===$("revIdx").value).reverse();
+ $("revSeries").replaceChildren();
+ let flips=0;
+ for(const w of sample){
+   const m=w.matched[$("revMin").value];
+   if(w.raw*m.rate<0)flips++;
+   recordLine("revSeries",[w.end,w.in_count+" / "+w.out_count,percent(w.raw),percent(w.raw-w.roll/w.np0),percent(w.fixed_names),percent(m.rate),m.n+" / "+w.common,m.up+" / "+m.down],5);
+ }
+ $("revCount").textContent=sample.length+" 个月中，与原始值方向相反的有 "+flips+" 个月";
+}
+$("revIdx").onchange=$("revMin").onchange=drawRevisions;
+drawRevisions();
+for(const w of ftm.windows){
+ recordLine("ftmReturns",[w.name,w.start+" → "+w.end,...[w.fy_change,w.ftm_change,w.time,w.other,w.pe1_change,w.pe_change].map(percent)],3);
+}
+for(const p of ftm.points){
+ if(p.fit!=null)recordLine("ftmFit",[p.name,p.date,p.pair,p.day+"/"+p.days,...[p.near,p.far,p.ftm,p.fit].map(v=>fixed(v/1e8,3)),fixed(p.error,3)],8);
+ if(p.pe!=null)recordLine("ftmPe",[p.name,p.date,fixed(p.pe),fixed(p.pe_alt),fixed(p.local_pe),fixed(p.local_gap*100,5)+"%"],2);
+}
+const rollRows=rows.filter(r=>r.batch===roll).sort((a,b)=>a.period.localeCompare(b.period)||a.code.localeCompare(b.code));
+$("rollVerdict").textContent=rollover.verdict;
+$("rollRule").textContent=rollover.rule;
+$("rollLimit").textContent=rollover.limit;
+$("rollMethod").textContent=rollover.method;
+$("rollSources").textContent=rollover.as_of+" 回查 24 条 Wind WSS 单值。缺少当时留存的同日快照，无法排除回填。对照数据来自 "+rollover.source;
+for(const w of rollover.windows){
+ const tr=add($("rollWindows"),"tr");
+ add(tr,"td",w.year+" 年");add(tr,"td",w.name);
+ for(const k of ["direct","linked","pe_direct","pe_linked"]){
+  const el=add(tr,"td",w[k]==null?"—":(w[k]*100).toFixed(3)+"%");
+  if(w[k]!=null&&k.endsWith("linked"))el.className="ok status";
+ }
+}
+for(const p of rollover.points){
+ const tr=add($("rollPoints"),"tr");
+ for(const v of [p.day,p.name,[p.reported,p.dated,p.members].join(" / "),(p.np1/1e8).toFixed(2),p.np2==null?"—":(p.np2/1e8).toFixed(2),p.pe1??"—",p.pe2??"—"])add(tr,"td",v);
+}
+const historical=rows.filter(r=>r.batch===hist).sort((a,b)=>a.period.localeCompare(b.period)||a.code.localeCompare(b.code));
+const pct=x=>x==null?"—":(x*100).toFixed(5)+"%";
+$("newGap").textContent=pct(review.csi.gap_new);
+$("oldGap").textContent=pct(review.csi.gap_old);
+$("basketMethod").textContent=review.method;
+$("historySources").textContent=review.sources;
+add($("historySources"),"a","中证指数调整名单").href=review.official;
+for(const w of review.windows){
+ const tr=add($("eventRows"),"tr");
+ for(const value of [w.code==="000300.SH"?"沪深300":"申万食品饮料",w.start+" → "+w.end,pct(w.np_change),pct(w.pe_change),pct(w.prior_fy2),pct(w.price_change)])add(tr,"td",value);
+}
+for(const w of review.sw){
+ const tr=add($("bridgeRows"),"tr");
+ for(const value of [w.end,...[w.actual,w.fixed,w.excluded].map(v=>(v/1e8).toFixed(2)),w.keep_error<w.remove_error?"保留":"移出"])add(tr,"td",value);
+}
+const indexRows=rows.filter(r=>r.batch===topic&&r.status==="样本可取");
+$("indexErrors").textContent=rows.filter(r=>r.batch===topic&&r.status!=="样本可取").map(r=>r.code+" "+r.field+"（"+r.title+"）").join("、")+"。这些结果只说明本次公式没能取回有效值。";
+for(const r of derived){
+ const tr=add($("metrics"),"tr");
+ for(const text of [r.index_name,r.name,(r.ratio*100).toFixed(4)+"%",r.note])add(tr,"td",text);
+}
+const themes=[
+ ["指数盈利预期",["000300.SH","801120.SI"],["west_netprofit_fy1","west_netprofit_fy2"]],
+ ["债券利率风险",["CBA00101.CS"],["duration","convexity"]],
+ ["海外指数估值",["SPX.GI","HSI.HI"],["pe_ttm","pb_lf"]]
+];
+const names={"000300.SH":"沪深300","801120.SI":"申万食品饮料","CBA00101.CS":"中债新综合财富指数","SPX.GI":"标普500","HSI.HI":"恒生指数"};
+const picks=new Map();
+for(const [theme,codes,fields] of themes){
+ for(const code of codes)for(const field of fields){
+  const row=rows.find(r=>r.status==="样本可取"&&r.api==="WSS"&&r.period==="2026-12-18"&&r.code===code&&r.field===field);
+  if(row)picks.set(row,theme);
+ }
+}
+const p0Tab="P0采集";
+let chosen=location.hash==="#p0"?p0Tab:location.hash==="#revision"?revTab:location.hash==="#ftm"?ftmTab:location.hash==="#fy1"?roll:location.hash==="#history"?hist:location.hash==="#focus"?focus:location.hash==="#indices"?topic:"样本可取";
+$('intro').textContent=rows.length+" 个实测组合，"+new Set(rows.filter(r=>r.api==="WSS"&&r.status==="样本可取").map(r=>r.field)).size+" 个 WSS 字段至少有一个可取样本。查询目录本身不会连接 Wind。";
+for(let [id,key] of [["api","api"],["cat","category"]])for(let v of uniq(key).sort((a,b)=>a.localeCompare(b,"zh-CN")))add($(id),"option",v).value=v
+function clearFilters(){for(let id of ["q","api","cat"])$(id).value=""}
+const subsets=new Map([[revTab,revRows],[ftmTab,ftmRows],[roll,rollRows],[hist,historical],[topic,indexRows],[focus,[...picks.keys()]]]);
+subsets.set(p0Tab,rows.filter(r=>r.batch===p0Tab));
+for(let s of [p0Tab,revTab,ftmTab,roll,hist,topic,focus,...uniq("status"),"全部"]){
+ let b=add($("states"),"button",s+"  "+(subsets.get(s)?.length??rows.filter(r=>s==="全部"||r.status===s).length));b.dataset.s=s;b.onclick=()=>{if(subsets.has(s))clearFilters();chosen=s;render()}
+}
+function render(){
+ $("p0Note").hidden=chosen!==p0Tab;
+ $("focusNote").hidden=chosen!==focus;
+ $("indexNote").hidden=chosen!==topic;
+ $("historyNote").hidden=chosen!==hist;
+ $("rollNote").hidden=chosen!==roll;
+ $("ftmNote").hidden=chosen!==ftmTab;
+ $("revisionNote").hidden=chosen!==revTab;
+ let words=$('q').value.toLowerCase().trim().split(/\s+/);
+ for(let b of $('states').children)b.className=b.dataset.s===chosen?"active":"";
+ let n=0;$("rows").replaceChildren();
+ const selected=subsets.get(chosen)??rows;
+ selected.forEach((r,i)=>{
+ if((!subsets.has(chosen)&&chosen!=="全部"&&r.status!==chosen)||($("api").value&&r.api!==$("api").value)||($("cat").value&&r.category!==$("cat").value))return;
+ let fields=[r.category,r.title,r.api,r.field,r.code,r.period,r.note,r.formula,r.index_name,r.batch,names[r.code],picks.get(r)].join(' ').toLowerCase();
+ if(!words.every(w=>fields.includes(w)))return;
+ n++;let tr=add($("rows"),"tr");tr.dataset.i=i;tr.onclick=()=>show(r);
+ add(tr,"td",r.status,"status "+(r.status==="样本可取"?"ok":r.status==="报错"?"bad":""));
+ let cell=add(tr,"td");add(cell,"button",r.field==="west_netprofit_fy1"&&picks.has(r)?"FY1净利润":r.title,"title");add(cell,"br");add(cell,"small",chosen===focus?picks.get(r)+" · "+names[r.code]:subsets.has(chosen)?r.index_name+" · "+r.period:r.category);
+ add(add(tr,"td"),"code",r.field);add(tr,"td",r.code);add(tr,"td",r.api);add(tr,"td",clip(fmt(r.sample),50))
+ });$("grid").scrollTop=0;$("found").textContent=n?("当前 "+n+" 项"):"无匹配。试试选择全部状态或清空筛选。"
+}
+function show(r){
+ const p=$("detail");p.replaceChildren();$("message").textContent="";
+ add(p,"small",r.api+"　"+r.code+"　"+r.status+"　"+r.category);add(p,"h2",r.title+"　"+r.field);
+ add(p,"p","查询期 "+r.period+"　/　"+r.unit);add(p,"p",r.note);
+ if(picks.has(r)){
+  const series=rows.find(s=>s.api==="WSD"&&s.code===r.code&&s.field===r.field&&s.status==="样本可取");
+  const obs=series?.observations.find(x=>x.date===r.period);
+  add(p,"p",names[r.code]+" · 单个截面返回 1 个数值。"+(!obs?"本期仅验证了截面。":Number(obs.value)===Number(r.sample)?"与已有 WSD 同日观测一致。":"与已有 WSD 同日观测有差异，需复核。"));
+ }
+ if(r.field==="prt_corporatebondtonav"&&r.code==="110027.OF"&&r.period==="2026-06-30")add(p,"p","本例 AlphaDB 的企业债券 9.03% 与中期票据 18.84% 合计 27.87%，接近 Wind 返回值。不能直接把两个来源的企业债当成同一分类。");
+ add(p,"small","样本返回　"+r.checked_at);
+ add(p,"pre",r.observations.length?r.observations.map(o=>o.date+"    "+fmt(o.value)).join("\n"):String(r.sample??r.error??"")||"空白");
+ for(let [k,v] of [["Python 调用",r.python],["Excel 公式",r.formula]]){
+  if(!v)continue;
+  let div=add(p,"div",k);
+  add(div,"button","复制","copy").onclick=async()=>{try{await navigator.clipboard.writeText(v);$("message").textContent="已复制"}catch{$("message").textContent="请选中代码后复制。"}};
+  add(p,"pre",v)
+ }
+ if(r.api==="EDB")add(p,"p","来源 "+r.metadata["来源"]+"，"+r.metadata["频率"]+"频。Excel 公式需原生批注。");
+ if(r.api==="RTD_SNAPSHOT")add(p,"p","展示价格公式。Python 同时取 Update_Time。");
+ $("drawer").showModal();$("drawer").scrollTop=0
+}
+$("checktitle").textContent="交叉核对　"+checks.length+" 项中 "+checks.filter(c=>!c.passed).length+" 项有差异";
+for(let c of checks){let tr=add($("checks"),"tr");add(tr,"td",c.passed?"一致":"有差异",c.passed?"ok":"bad");for(let v of [c.name,fmt(c.result),fmt(c.control),c.note])add(tr,"td",v)}
+$("close").onclick=()=>$("drawer").close();
+$("reset").onclick=()=>{chosen="样本可取";clearFilters();render()};
+for(let id of ["q","api","cat"])$(id).oninput=render;
+render()
+</script>
+</html>

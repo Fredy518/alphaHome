@@ -49,12 +49,13 @@ dependencies = [
 [tool.setuptools.packages.find]
 where = ["."] # 在根目录查找
 include = ["alphahome", "alphahome.*"]
+exclude = ["alphahome.fetchers.sources.wind.build*", "alphahome.fetchers.sources.wind.dist*"]
 # exclude = ["tests*"] # 如果您有测试目录，可以排除
 
 [tool.setuptools.package-data]
 "alphahome.pit" = ["database/*.sql", "database/migrations/*.sql"]
 "*" = ["cards/*.yaml"]
-"alphahome.fetchers.sources.wind" = ["*.ps1"]
+"alphahome.fetchers.sources.wind.wind_excel" = ["*.ps1", "catalog.json"]
 "alphahome.curation.offfund" = ["config/**/*.json", "schema.sql"]
 
 # 定义 GUI 启动脚本

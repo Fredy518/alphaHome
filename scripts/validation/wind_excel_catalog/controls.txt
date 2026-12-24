@@ -1,0 +1,11 @@
+中证估值对照|250210.IB|2026-12-16|credibility=1|yield_csi:中证估值收益率 modidura_csi:中证修正久期 yield_cnbd:中债收益率 modidura_cnbd:中债修正久期
+中证估值对照|250210.IB|2026-12-17|credibility=1|yield_csi:中证估值收益率 modidura_csi:中证修正久期 yield_cnbd:中债收益率 modidura_cnbd:中债修正久期
+中证估值对照|250210.IB|2026-12-18|credibility=1|yield_csi:中证估值收益率 modidura_csi:中证修正久期 yield_cnbd:中债收益率 modidura_cnbd:中债修正久期
+中证估值对照|250210.IB|2026-12-18||yield_csi:中证收益率无参数 modidura_csi:中证久期无参数
+公募口径对照|110011.OF||rptDate=2026-06-30|prt_stocktonav:股票仓位 prt_netasset:净资产 prt_stockvalue:股票市值
+份额口径对照|110027.OF||rptDate=2026-06-30|prt_netasset:期末净资产 prt_bondvalue:债券市值 prt_bondtonav:债券仓位
+无效字段对照|110011.OF||rptDate=2026-06-30|prt_badtestfield:无效配置字段对照
+无效字段对照|600519.SH|D||badtestfield:无效字段对照
+ETF缺失与零|159895.SZ|D||volume:停牌成交量 trade_status:交易状态 amt:停牌成交额 close:收盘价
+零与缺失对照|110011.OF||rptDate=2026-03-31|prt_stocknum:持股只数 prt_stockconcentration:持股集中度 prt_top10stockweight:重仓股权重 prt_duration:组合久期 prt_leverage:杠杆
+现金替代对照|510300.SH|D||fund_etfpr_cashratio:现金替代比例 fund_etfpr_cashbalance:现金差额 iopv:参考净值 unit_total:份额 discount_ratio:折溢价率 nav:净值 close:收盘价 fund_trackindexcode:跟踪指数代码

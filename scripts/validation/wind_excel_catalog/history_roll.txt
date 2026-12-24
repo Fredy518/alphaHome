@@ -1,0 +1,5 @@
+# Cache after the first run. Five cells per benchmark.
+跨年复核|000300.SH|2025-12-31||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润 west_netprofit_fy2:FY2预测净利润
+跨年复核|000300.SH|2026-01-05||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润
+跨年复核|801120.SI|2025-12-31||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润 west_netprofit_fy2:FY2预测净利润
+跨年复核|801120.SI|2026-01-05||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润

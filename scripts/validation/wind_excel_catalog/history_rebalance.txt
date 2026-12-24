@@ -1,0 +1,6 @@
+# Use three days around the SW industry transfer. Do not request constituents.
+沪深300调样复核|000300.SH|2025-12-12||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润
+沪深300调样复核|000300.SH|2025-12-15||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润
+申万行业变更复核|801120.SI|2026-03-04||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润
+申万行业变更复核|801120.SI|2026-03-05||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润
+申万行业变更复核|801120.SI|2026-03-06||estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润

@@ -1,0 +1,5 @@
+# First overseas audit and one historical cut per bond benchmark; do not replay.
+P0海外估值|SPX.GI|D||dividendyield2:近十二月股息率 estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润
+P0海外估值|HSI.HI|D||dividendyield2:近十二月股息率 estpe_fy1:FY1预测市盈率 west_netprofit_fy1:FY1预测净利润
+P0债券指数|CBA00101.CS|2025-12-30||duration:指数久期 convexity:指数凸性
+P0债券指数|CBA00601.CS|2025-12-30||duration:指数久期 convexity:指数凸性

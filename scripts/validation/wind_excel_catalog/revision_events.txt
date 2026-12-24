@@ -1,0 +1,7 @@
+# 11 cells. Reuse previous FY1, market cap, calendar and membership checks.
+沪深300调样|000300.SH|2025-12-12||west_netprofit_ftm:FTM预测净利润
+沪深300调样|000300.SH|2025-12-15||west_netprofit_ftm:FTM预测净利润 west_netprofit_fy2:FY2预测净利润
+申万行业变更|801120.SI|2026-03-04||west_netprofit_ftm:FTM预测净利润
+申万行业变更|801120.SI|2026-03-05||west_netprofit_ftm:FTM预测净利润 west_netprofit_fy2:FY2预测净利润 west_netprofit_fy3:FY3预测净利润
+申万行业变更|801120.SI|2026-03-06||west_netprofit_ftm:FTM预测净利润 west_netprofit_fy2:FY2预测净利润 west_netprofit_fy3:FY3预测净利润
+万辰集团移出假设|300972.SZ|2026-03-05||west_netprofit_ftm:FTM预测净利润

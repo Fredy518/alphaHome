@@ -7,6 +7,7 @@ AlphaHome 是一个面向个人和内部投研环境的量化数据与离线特�
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
 | `alphahome.fetchers` | 可用 | 统一任务框架，已覆盖 Tushare、AkShare、Tinysoft、Excel 等数据源任务 |
+| [`wind_excel`](alphahome/fetchers/sources/wind/README.md) | 可独立安装 | 通过本机 Wind Excel 插件获取 WSS 截面、WSD 时间序列和 EDB 日频、月频数据，直接返回 DataFrame |
 | `alphahome.common` | 可用 | 配置、数据库、日志、任务生命周期、批处理规划等基础设施 |
 | `alphahome.features` | 可用 | 离线特征和物化视图，当前有 46 个注册配方，详见生成清单 |
 | `alphahome.factors` | 可用 | P/G 因子任务契约、FactorCoordinator、审计、诊断与可回滚修复 |

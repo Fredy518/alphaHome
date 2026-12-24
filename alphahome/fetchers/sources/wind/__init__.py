@@ -1,1 +1,1 @@
-"""Wind Excel EDB data source."""
+"""Wind Excel client and AlphaHome-specific data policies."""

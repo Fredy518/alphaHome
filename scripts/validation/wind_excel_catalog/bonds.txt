@@ -1,0 +1,10 @@
+债券条款|250210.IB|D||sec_name:债券简称 bond_fullname:债券全称 abs_creditrating:评级 issuer:发行人 issuername:发行人名称 bondtype:债券类型 couponrate:票面利率 couponrate2:当期票面利率 couponstyle:票息类型 interestfrequency:付息频次 carrydate:起息日 maturitydate:到期日 term:原始期限 termifexercise:行权期限 interesttype:计息类型 daycount:计息基准 issueamount:发行规模 outstandingbalance:债券余额 amount:规模备选 ptmyear:剩余年限 nextcoupondate:下次付息日 accruedinterest:应计利息
+中债估值|250210.IB|D|credibility=1|yield_cnbd:中债估值收益率 modidura_cnbd:中债修正久期 net_cnbd:中债净价 dirty_cnbd:中债全价 convexity_cnbd:凸性 convex_cnbd:凸性备选 dura_cnbd:麦考利久期 bpvalue_cnbd:基点价值 spread_cnbd:利差 yield_csi:中证估值收益率 net_csi:中证估值净价 dirty_csi:中证估值全价 modidura_csi:中证修正久期
+国债估值对照|2400001.IB|D|credibility=1|sec_name:超长期国债简称 yield_cnbd:中债估值收益率 modidura_cnbd:中债修正久期 net_cnbd:中债净价 dirty_cnbd:中债全价
+可转债条款|113052.SH|D||sec_name:证券简称 underlyingcode:正股代码 clause_conversion2_swapshareprice:转股价 clause_conversion2_bondstartdate:转股开始日 clause_conversion2_bondenddate:转股截止日 convprice:转股价格 convvalue:转股价值 convpremiumratio:转股溢价率 puredebtvalue:纯债价值 puredebtpremiumratio:纯债溢价率 doublelow:双低指标 creditrating:信用评级 issuer_rating:主体评级 latestissurercreditrating:最新主体评级 latestcreditrating:最新债项评级 close:转债收盘价 maturitydate:到期日 outstandingbalance:未转股余额
+转债对照|113052.SH|D|credibility=1|yield_cnbd:估值收益率 modidura_cnbd:修正久期 net_cnbd:估值净价 dirty_cnbd:估值全价
+债券指数|CBA00101.CS|D||sec_name:债指简称 close:指数点位 pct_chg:涨跌幅 duration:久期 yield:指数收益率 avgduration:平均久期 avgmodidura:平均修正久期 avgptm:平均待偿期 avgytm:平均到期收益率
+货币市场|R007.IB|D||sec_name:回购名称 close:收盘利率 weightedavg:加权利率 amt:金额 volume:成交量
+货币市场|DR007.IB|D||sec_name:存款类回购名称 close:收盘利率 weightedavg:加权利率 amt:金额 volume:成交量
+债基配置对照|110028.OF||rptDate=2026-06-30|sec_name:同基金其他份额 prt_netasset:份额净资产 prt_totalasset:总资产 prt_bondvalue:债券市值 prt_bondtonav:债券仓位
+债基配置对照|110027.OF||rptDate=2026-06-30|prt_stocktonav:股票仓位 prt_cashtonav:现金仓位 prt_corporationbondtonav:企业债占比 prt_mediumtermnotetonav:中期票据占比 prt_policitybankbondtonav:政策性金融债占比 prt_financialbondvalue:金融债市值 prt_convertiblebondvalue:可转债市值

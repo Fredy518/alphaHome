@@ -1,0 +1,6 @@
+# No time series. One date for new metrics and one baseline per index.
+指数预测估值|000300.SH|D||estpe_fy2:FY2预测市盈率 estpe_fy3:FY3预测市盈率
+行业预测估值|801120.SI|D||estpe_fy1:FY1预测市盈率 estpe_fy2:FY2预测市盈率 west_netprofit_ftm:未来十二个月净利润
+指数盈利基期|000300.SH|2026-11-18||west_netprofit_fy1:FY1净利润基期
+行业盈利基期|801120.SI|2026-11-18||west_netprofit_fy1:FY1净利润基期
+债券指数口径核查|CBA00101.CS|D||avg_value_ytm:市值法到期收益率候选 avg_cash_ytm:现金流法到期收益率候选 avg_matu:平均待偿期候选

@@ -1,0 +1,9 @@
+# Archived only. Rebuild the catalogue from the captured JSON; no re-query is needed.
+年报切换核验|000300.SH|2026-03-31||west_netprofit_fy1:FY1预测净利润
+年报切换核验|000300.SH|2026-04-29||west_netprofit_fy1:FY1预测净利润 west_netprofit_fy2:FY2预测净利润
+年报切换核验|000300.SH|2026-04-30||west_netprofit_fy1:FY1预测净利润
+年报切换核验|000300.SH|2026-05-06||west_netprofit_fy1:FY1预测净利润
+年报切换核验|801120.SI|2026-03-31||west_netprofit_fy1:FY1预测净利润
+年报切换核验|801120.SI|2026-04-29||west_netprofit_fy1:FY1预测净利润 west_netprofit_fy2:FY2预测净利润
+年报切换核验|801120.SI|2026-04-30||west_netprofit_fy1:FY1预测净利润
+年报切换核验|801120.SI|2026-05-06||west_netprofit_fy1:FY1预测净利润

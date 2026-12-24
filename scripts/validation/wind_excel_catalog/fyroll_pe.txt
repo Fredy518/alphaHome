@@ -1,0 +1,5 @@
+# Archived only. Rebuild the catalogue from the captured JSON; no re-query is needed.
+年报切换核验|000300.SH|2026-04-30||estpe_fy1:FY1预测市盈率 estpe_fy2:FY2预测市盈率
+年报切换核验|000300.SH|2026-05-06||estpe_fy1:FY1预测市盈率
+年报切换核验|801120.SI|2026-04-30||estpe_fy1:FY1预测市盈率 estpe_fy2:FY2预测市盈率
+年报切换核验|801120.SI|2026-05-06||estpe_fy1:FY1预测市盈率

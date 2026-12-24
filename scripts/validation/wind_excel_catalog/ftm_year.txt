@@ -1,0 +1,5 @@
+# Archived only. Rebuild the catalogue from the captured JSON; no re-query is needed.
+FTM实测|000300.SH|2025-12-31||west_netprofit_ftm:未来十二个月预测净利润
+FTM实测|000300.SH|2026-01-05||west_netprofit_ftm:未来十二个月预测净利润 west_netprofit_fy2:FY2预测净利润 west_netprofit_fy3:FY3预测净利润
+FTM实测|801120.SI|2025-12-31||west_netprofit_ftm:未来十二个月预测净利润
+FTM实测|801120.SI|2026-01-05||west_netprofit_ftm:未来十二个月预测净利润 west_netprofit_fy2:FY2预测净利润 west_netprofit_fy3:FY3预测净利润

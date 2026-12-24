@@ -1,0 +1,7 @@
+# Two dates, same Treasury universe. Names are mandatory controls for the two price variants.
+债券指数风险收益|CBA00601.CS|D||close:国债财富指数点位
+债券指数风险收益|CBA00601.CS|2026-11-18||close:国债财富指数期初点位
+债券指数风险收益|CBA00602.CS|D||sec_name:债指简称 close:国债价格指数点位
+债券指数风险收益|CBA00602.CS|2026-11-18||close:国债价格指数期初点位
+债券指数风险收益|CBA00603.CS|D||sec_name:债指简称 close:国债价格指数点位
+债券指数风险收益|CBA00603.CS|2026-11-18||close:国债价格指数期初点位

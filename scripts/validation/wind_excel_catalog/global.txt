@@ -1,0 +1,23 @@
+宽基指数|000300.SH|D||sec_name:指数名称 close:收盘点位 pct_chg:指数涨跌幅 pe_ttm:滚动市盈率 pe_lyr:静态市盈率 pb_lf:市净率 ps_ttm:滚动市销率 dividendyield2:股息率 indexcode:指数代码 index_basevalue:基点 index_basedate:基日 index_publishdate:发布日期 index_compiler:编制机构 index_constituentnumber:成分数量 ev:总市值 mkt_cap_ard:总市值备选 turn:换手率 amt:成交额 volume:成交量 west_netprofit_fy1:预测净利润 west_eps_fy1:预测EPS
+行业指数|801120.SI|D||sec_name:申万行业名称 close:行业指数 pe_ttm:滚动市盈率 pb_lf:市净率 dividendyield2:股息率 amt:成交额 turn:换手率
+港股|0700.HK|D||sec_name:证券简称 close:收盘价 amt:成交额 pe_ttm:滚动市盈率 pb_lf:市净率 dividendyield2:股息率 west_eps_fy1:FY1预测EPS west_netprofit_fy1:FY1预测利润 mkt_cap_ard:总市值
+美股|AAPL.O|D||sec_name:证券简称 close:收盘价 volume:成交量 pe_ttm:滚动市盈率 pb_lf:市净率 ps_ttm:市销率 dividendyield2:股息率 west_eps_fy1:FY1预测EPS mkt_cap_ard:总市值
+海外ETF|SPY.P|D||sec_name:标的简称 nav:单位净值 nav_adj:复权净值 close:收盘价 volume:成交量 unit_total:份额 discount_ratio:折溢价率 fund_trackindexcode:跟踪指数代码
+海外债券ETF|TLT.O|D||sec_name:标的简称 nav:单位净值 close:收盘价 fund_duration:久期 fund_ytm:到期收益率
+全球指数|SPX.GI|D||sec_name:指数名称 close:标普500点位 pe_ttm:滚动市盈率 pb_lf:市净率
+全球指数|HSI.HI|D||sec_name:指数名称 close:恒生指数点位 pe_ttm:滚动市盈率 pb_lf:市净率
+全球指数|MOVE.GI|D||sec_name:指数名称 close:美债波动率指数
+全球指数|VIX.GI|D||sec_name:指数名称 close:标普波动率指数
+外汇|USDCNY.FX|D||sec_name:汇率名称 open:开盘 high:最高 low:最低 close:在岸即期收盘
+外汇|USDCNH.FX|D||sec_name:汇率名称 close:离岸即期收盘
+外汇|EURUSD.FX|D||sec_name:汇率名称 close:欧元美元收盘
+贵金属|AU9999.SGE|D||sec_name:现货简称 close:收盘价 vwap:均价 volume:成交量 amt:成交金额
+贵金属|SPTAUUSDOZ.IDC|D||sec_name:现货简称 close:国际黄金收盘价
+工业金属|CA.LME|D||sec_name:合约名称 close:伦铜收盘价 settle:结算价 oi:持仓量
+商品期货|CU.SHF|D||sec_name:期货简称 close:收盘价 settle:结算价 pre_settle:前结算价 oi:持仓量 oi_chg:持仓变动 volume:成交量 amt:成交额 trade_hiscode:映射合约代码 contractmultiplier:合约乘数
+股指期货|IF.CFE|D||sec_name:品种名称 close:收盘价 settle:结算价 oi:持仓量 volume:成交量 trade_hiscode:映射合约代码 basis:基差
+国债期货|T.CFE|D||sec_name:品种名称 close:收盘价 settle:结算价 oi:持仓量 volume:成交量 trade_hiscode:映射合约代码
+国际原油|CL.NYM|D||sec_name:原油名称 close:收盘价 settle:结算价 oi:持仓量 volume:成交量
+境内原油|SC.INE|D||sec_name:原油名称 close:收盘价 settle:结算价 oi:持仓量
+农产品|M.DCE|D||sec_name:豆粕名称 close:收盘价 settle:结算价 oi:持仓量
+场内REITs|508000.SH|D||sec_name:产品简称 close:收盘价 amt:成交额 unit_total:份额 nav:单位净值 discount_ratio:折溢价率

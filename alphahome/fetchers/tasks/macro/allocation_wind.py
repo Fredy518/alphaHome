@@ -1,19 +1,12 @@
 """Wind WSD fund NAVs and named market benchmarks from the desktop add-in."""
 import asyncio
-import json
-import subprocess
-import tempfile
 from datetime import datetime, timedelta
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import numpy as np
 import pandas as pd
-from openpyxl import load_workbook
-from openpyxl.utils.datetime import from_excel
 
 from alphahome.common.task_system.task_decorator import task_register
-from alphahome.fetchers.sources.wind import edb
+from alphahome.fetchers.sources.wind.wind_excel import wsd_jobs
 from .allocation_markets import KeyedSeriesTask
 
 NAV_CODES = """ACWI.O AGG.P BIL.P BND.O BNDW.O BNDX.O BWX.P DBC.P EEM.P EFA.P EMB.O EWJ.P
@@ -43,43 +36,19 @@ def market_settings(code):
 
 def wsd_batch(jobs):
     import exchange_calendars as xcals
-    with tempfile.TemporaryDirectory(prefix="alphahome-wsd-") as tmp:
-        config, path = Path(tmp, "request.json"), Path(tmp, "series.xlsx")
-        config.write_text(json.dumps(jobs), encoding="utf8")
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
-                        str(Path(edb.__file__).with_name("refresh_wsd.ps1")),
-                        "-RequestFile", str(config), "-OutputFile", str(path)], check=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW, timeout=240)
-        book = load_workbook(path, read_only=True, data_only=True)
-        try:
-            records = [[] for _ in jobs]
-            for row in book.active.values:
-                for i, job in enumerate(jobs):
-                    d, v = row[3*i:3*i+2]
-                    if d is None or v is None or v == "":
-                        continue
-                    if isinstance(d, (int, float)):
-                        d = from_excel(d)
-                    if isinstance(d, str):
-                        d = pd.Timestamp(d).to_pydatetime()
-                    if not isinstance(d, datetime) or not isinstance(v, (int, float)) or not np.isfinite(v):
-                        raise ValueError(f"Invalid WSD observation for {job['code']}: {d!r}, {v!r}")
-                    if not job["start"] <= d.date().isoformat() <= job["end"]:
-                        raise ValueError(f"WSD date outside request for {job['code']}")
-                    if v == 0:  # All configured instruments have strictly positive levels/NAV.
-                        continue
-                    if v < 0:
-                        raise ValueError(f"Unexpected negative WSD value for {job['code']}")
-                    records[i].append((job["code"], d.date(), v))
-        finally:
-            book.close()
+
     frames = []
-    for job, rows in zip(jobs, records):
-        if not rows:
+    for job, data in zip(jobs, wsd_jobs(jobs, batch_size=12), strict=True):
+        # Positive levels are specific to this asset universe, not to WSD.
+        if not pd.api.types.is_numeric_dtype(data.value) or pd.api.types.is_bool_dtype(data.value):
+            raise ValueError(f"Invalid WSD observation for {job['code']}")
+        if (data.value < 0).any():
+            raise ValueError(f"Unexpected negative WSD value for {job['code']}")
+        frame = data.loc[data.value > 0, ["code", "date", "value"]].rename(
+            columns={"code": "series_id"}
+        )
+        if frame.empty:
             raise ValueError(f"No valid Wind {job['field']} observations for {job['code']}")
-        frame = pd.DataFrame(rows, columns=["series_id", "date", "value"])
-        if frame.date.duplicated().any():
-            raise ValueError(f"Duplicate Wind dates for {job['code']}")
         if job.get("mic"):
             mic = job["mic"]
             floor, ceiling = pd.Timestamp(frame.date.min()), pd.Timestamp(frame.date.max())

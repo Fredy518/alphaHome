@@ -16,6 +16,12 @@
 
 ---
 
+## Wind P0 与 P1 数据
+
+从 `rawdata.p0_observation` 读取债券指数风险、海外估值、中债曲线和宏观序列。从 `rawdata.p1_observation` 读取 BDI、CCFI、南华工业品指数、规上工业存货与利润增速。两张表的指标字典分别为 `rawdata.p0_definition` 和 `rawdata.p1_definition`。
+
+中债曲线、宏观及 P1 共 16 条序列在日常更新中复用共享归档。债券与海外估值四组独立 WSS 每月最多 22 个单值，境内 47 只指数盈利预期另计，每月最多 141 个单值。参见 [P0 查询示例](architecture/wind-p0-monthly.md)、[共享更新](architecture/wind-shared-history.md)及[月频宏观历史与指数抽样](architecture/wind-macro-ftm-2010.md)。
+
 ## 全球配置日频数据
 
 首次部署运行[全球配置建表与视图 SQL](../scripts/database/global_allocation_daily.sql)。六个注册任务使用现有日常更新入口，SMART 回看15个自然日。Wind 取数需要已登录的本机桌面 Excel/Wind 插件，每次使用独立临时工作簿。

@@ -84,16 +84,17 @@ async def test_yahoo_rebased_distribution_reloads_full_series(monkeypatch):
 
 def test_wind_tokyo_history_respects_supported_calendar_boundary(monkeypatch):
     from openpyxl import Workbook
+    from alphahome.fetchers.sources.wind.wind_excel import _bridge
     from alphahome.fetchers.tasks.macro import allocation_wind
 
-    def save_fixture(command, **kwargs):
+    def save_fixture(directory, timeout):
         book = Workbook()
         book.active.append([datetime(1970, 1, 5), 144.0, None])
         book.active.append([datetime(1997, 1, 6), 1450.0, None])
-        book.save(command[-1])
+        book.save(directory / "response.xlsx")
         book.close()
 
-    monkeypatch.setattr(allocation_wind.subprocess, "run", save_fixture)
+    monkeypatch.setattr(_bridge, "_run", save_fixture)
     frame = allocation_wind.wsd_batch([dict(code="TPX.GI",field="close",start="1970-01-01",
                                            end="1997-01-10",options="Days=Weekdays",mic="XTKS")])
     assert list(frame.date) == [date(1997,1,6)]

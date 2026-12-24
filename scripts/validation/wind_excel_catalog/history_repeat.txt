@@ -1,0 +1,5 @@
+# Second cross-year pair only. No long historical series.
+跨年复核|000300.SH|2024-12-31||west_netprofit_fy1:FY1预测净利润
+跨年复核|000300.SH|2025-01-02||west_netprofit_fy1:FY1预测净利润
+跨年复核|801120.SI|2024-12-31||west_netprofit_fy1:FY1预测净利润
+跨年复核|801120.SI|2025-01-02||west_netprofit_fy1:FY1预测净利润
