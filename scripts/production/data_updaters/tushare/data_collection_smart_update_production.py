@@ -46,6 +46,10 @@ from alphahome.common.config_manager import get_database_url  # noqa: E402
 from alphahome.fetchers.tasks import discover_tasks  # noqa: E402
 from alphahome.fetchers.sources.excel.input_file import missing_excel_input_reason  # noqa: E402
 from alphahome.common.collection_receipt import task_receipt, terminal_receipt_missing, write_receipt  # noqa: E402
+from alphahome.common.collection_retry import (  # noqa: E402
+    is_transient_collection_error,
+    wait_for_collection_retry,
+)
 from alphahome.common.run_models import target_fingerprint  # noqa: E402
 
 logger = get_logger(__name__)
@@ -67,6 +71,8 @@ class DataCollectionProductionUpdater:
                  progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
                  receipt_dir: Optional[Path] = PROJECT_ROOT / 'logs' / 'collection_runs',
                  trigger_origin: str = "unspecified"):
+        if max_retries < 0 or retry_delay < 0:
+            raise ValueError('重试次数和等待秒数必须非负')
         self.max_workers = max_workers
         self.max_retries = max_retries
         self.retry_delay = retry_delay
@@ -254,120 +260,89 @@ class DataCollectionProductionUpdater:
             logger.error(f"[ERROR] 获取数据采集任务列表失败: {e}")
             return []
 
-    async def execute_task_with_retry(self, task_name: str, attempt: int = 1) -> Dict[str, Any]:
-        """执行单个任务，支持重试机制"""
-        try:
+    async def execute_task_with_retry(self, task_name: str) -> Dict[str, Any]:
+        """Retry classified failures, using the same task instance to resume a stream."""
+        started = time.monotonic()
+        task = None
+        resume = None
+        committed = {"rows": 0, "saved_batches": 0, "processed_batches": 0, "empty_batches": 0}
+        result = {}
+        permanent_gaps = 0
+        pending_batches = 0
+        for attempt in range(1, self.max_retries + 2):
             if self.stop_event and self.stop_event.is_set():
-                return {
-                    'task_name': task_name,
-                    'status': 'cancelled',
-                    'message': '收到停止信号，任务未启动',
-                    'attempts': attempt,
-                }
-            logger.info(f"[{task_name}] 开始执行 (尝试 {attempt}/{self.max_retries + 1})")
-
-            # 干运行模式：不实际执行任务
+                result = {**result, "status": "cancelled"}
+                attempt -= 1
+                break
             if self.dry_run:
-                logger.info(f"[{task_name}] 干运行模式，跳过实际执行")
-                return {
-                    'task_name': task_name,
-                    'status': 'skipped_dry_run',
-                    'message': '干运行模式',
-                    'execution_time': 0.0,
-                    'attempts': attempt
-                }
-
-            # 创建任务实例
-            task_instance = await UnifiedTaskFactory.create_task_instance(
-                task_name,
-                update_type=UpdateTypes.SMART  # 使用智能增量模式
-            )
-
-            missing_input_reason = missing_excel_input_reason(task_instance)
-            if missing_input_reason:
-                logger.info(f"[{task_name}] {missing_input_reason}")
-                return {
-                    'task_name': task_name,
-                    'status': 'expected_skip',
-                    'message': missing_input_reason,
-                    'result': {'status': 'expected_skip', 'reason': missing_input_reason},
-                    'attempts': attempt,
-                }
-
-            # 检查是否支持智能增量更新
-            if not task_instance.supports_incremental_update():
-                skip_reason = getattr(task_instance, 'get_incremental_skip_reason', lambda: '不支持智能增量')()
-                logger.warning(f"[{task_name}] 跳过: {skip_reason}")
-                return {
-                    'task_name': task_name,
-                    'status': 'expected_skip',
-                    'message': skip_reason,
-                    'result': {
-                        'status': 'expected_skip',
-                        'reason': skip_reason,
-                    },
-                    'attempts': attempt
-                }
-
-            # 执行任务
-            start_time = time.time()
-            result = await task_instance.execute(stop_event=self.stop_event)
-            execution_time = time.time() - start_time
-
-            if isinstance(result, dict):
-                task_status = result.get('status', 'unknown')
-                if task_status == 'success':
-                    logger.info(f"[{task_name}] 执行成功，耗时: {execution_time:.2f}秒")
-                    return {
-                        'task_name': task_name,
-                        'status': 'success',
-                        'result': result,
-                        'execution_time': execution_time,
-                        'attempts': attempt
-                    }
-                elif task_status == 'partial_success':
-                    logger.info(f"[{task_name}] 部分成功（有验证警告），耗时: {execution_time:.2f}秒")
-                    return {
-                        'task_name': task_name,
-                        'status': 'partial_success',
-                        'result': result,
-                        'execution_time': execution_time,
-                        'attempts': attempt
-                    }
+                result = {"status": "skipped_dry_run"}
+                break
+            logger.info("[%s] 开始执行 (%s/%s)", task_name, attempt, self.max_retries + 1)
+            resuming = resume is not None
+            try:
+                if resuming:
+                    outcome = await resume(stop_event=self.stop_event)
                 else:
-                    logger.warning(f"[{task_name}] 执行完成但状态异常: {result}")
-                    return {
-                        'task_name': task_name,
-                        'status': task_status,  # 使用原始状态
-                        'result': result,
-                        'execution_time': execution_time,
-                        'attempts': attempt
-                    }
-            else:
-                logger.warning(f"[{task_name}] 执行结果格式异常: {result}")
-                return {
-                    'task_name': task_name,
-                    'status': 'error',
-                    'result': result,
-                    'execution_time': execution_time,
-                    'attempts': attempt
+                    task = await UnifiedTaskFactory.create_task_instance(
+                        task_name, update_type=UpdateTypes.SMART,
+                    )
+                    reason = missing_excel_input_reason(task)
+                    if not reason and not task.supports_incremental_update():
+                        reason = getattr(task, "get_incremental_skip_reason", lambda: "不支持智能增量")()
+                    if reason:
+                        result = {"status": "expected_skip", "reason": reason}
+                        break
+                    outcome = await task.execute(stop_event=self.stop_event)
+                result = outcome if isinstance(outcome, dict) else {
+                    "status": "error", "error": "Invalid task result"
                 }
-
-        except Exception as e:
-            logger.error(f"[{task_name}] 执行失败 (尝试 {attempt}): {e}")
-
-            # 检查是否需要重试
-            if attempt <= self.max_retries:
-                logger.info(f"[{task_name}] {self.retry_delay}秒后重试...")
-                await asyncio.sleep(self.retry_delay)
-                return await self.execute_task_with_retry(task_name, attempt + 1)
-            else:
-                return {
-                    'task_name': task_name,
-                    'status': 'failed',
-                    'error': str(e),
-                    'attempts': attempt
+            except asyncio.CancelledError:
+                result = {**result, "status": "cancelled"}
+                break
+            except Exception as error:
+                logger.warning("[%s] 尝试失败 (%s)", task_name, type(error).__name__)
+                result = {
+                    "status": "error", "error": type(error).__name__,
+                    "retryable": not resuming and is_transient_collection_error(error),
                 }
+            if resuming and "failed_batches" not in result:
+                # A save or finalization error can have an ambiguous commit outcome.
+                result["failed_batches"] = pending_batches
+
+            pending_batches = int(result.get("retryable_failed_batches", 0) or 0)
+            if resuming or pending_batches:
+                permanent_gaps += int(result.get("failed_batches", 0) or 0) - pending_batches
+                for key in committed:
+                    committed[key] += int(result.get(key, 0) or 0)
+                result = {**result, **committed}
+                if (resuming and result.get("status") == "no_data"
+                        and not result.get("failed_batches") and result.get("validation") is True):
+                    result["status"] = "success" if committed["rows"] else "no_data"
+                result["failed_batches"] = permanent_gaps + pending_batches
+                if result["failed_batches"] and result.get("status") != "cancelled":
+                    result["status"] = "partial_success" if committed["rows"] else "error"
+
+            resume = (
+                getattr(task, "resume_failed_stream_batches", None)
+                if pending_batches and result.get("status") in {"error", "partial_success"}
+                else None
+            )
+            retry_whole = (
+                not resuming and result.get("status") in {"error", "failed"}
+                and result.get("retryable") is True and result.get("validation") is not False
+                and not any(result.get(key) for key in ("rows", "saved_rows", "committed_rows", "saved_batches"))
+                and not result.get("failed_batches")
+            )
+            if attempt > self.max_retries or not (callable(resume) or retry_whole):
+                break
+            logger.info("[%s] 等待 %s 秒后重试", task_name, self.retry_delay)
+            if not await wait_for_collection_retry(self.retry_delay, self.stop_event):
+                result = {**result, "status": "cancelled"}
+                break
+        return {
+            "task_name": task_name, "status": result.get("status", "error"),
+            "result": result, "execution_time": time.monotonic() - started, "attempts": attempt,
+        }
 
     async def execute_tasks_parallel(self, task_names: List[str]) -> List[Dict[str, Any]]:
         from alphahome.fetchers.tasks.fund.adaptive_fund_pages import fund_page_collection_scope
@@ -431,13 +406,16 @@ class DataCollectionProductionUpdater:
 
             # 处理结果
             for i, result in enumerate(source_results):
-                if isinstance(result, Exception):
+                if isinstance(result, BaseException):
                     task_name = source_tasks[i]
-                    logger.error(f"[{task_name}] 任务执行异常: {result}")
+                    cancelled = isinstance(result, asyncio.CancelledError)
+                    if not cancelled and not isinstance(result, Exception):
+                        raise result
+                    logger.warning("[%s] 任务结束 (%s)", task_name, type(result).__name__)
                     all_results.append({
                         'task_name': task_name,
-                        'status': 'error',
-                        'error': str(result),
+                        'status': 'cancelled' if cancelled else 'error',
+                        'error': type(result).__name__,
                         'attempts': 1
                     })
                 else:
@@ -543,7 +521,9 @@ class DataCollectionProductionUpdater:
         }
         for name, result in by_name.items():
             payload = result.get('result') if isinstance(result.get('result'), dict) else result
-            has_errors = any(payload.get(key) for key in ('error', 'error_records', 'failed_batches', 'errors'))
+            has_errors = payload.get("validation") is False or any(
+                payload.get(key) for key in ("error", "error_records", "failed_batches", "errors")
+            )
             if result.get('status') not in accepted or has_errors:
                 failures.add(name)
             elif result.get('status') == 'expected_no_data' and not payload.get('reason'):

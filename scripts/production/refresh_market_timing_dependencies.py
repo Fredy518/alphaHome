@@ -18,6 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from alphahome.common.collection_receipt import task_receipt
 from alphahome.common.constants import UpdateTypes
 from alphahome.common.task_system import UnifiedTaskFactory
 from alphahome.fetchers.tasks import discover_tasks
@@ -172,18 +173,39 @@ async def refresh_profile(profile: str, target_date: date, force: bool = False) 
             continue
 
         logger.info("Running task %s with update_type=%s", spec.task_name, spec.update_type)
-        task = await get_task_instance(spec.task_name, spec.update_type)
-        result = await task.execute(stop_event=None)
+        try:
+            task = await get_task_instance(spec.task_name, spec.update_type)
+            result = await task.execute(stop_event=None)
+        except Exception as error:
+            logger.warning("Dependency %s failed (%s)", spec.task_name, type(error).__name__)
+            result = {"status": "error", "error": type(error).__name__}
+        status = result.get("status") if isinstance(result, dict) else None
+        has_errors = isinstance(result, dict) and (
+            result.get("validation") is False
+            or any(result.get(key) for key in ("error", "errors", "error_records", "failed_batches"))
+        )
+        # The independent after-check decides freshness even when a task reports no data.
+        accepted = status in {"success", "no_data", "expected_skip", "expected_no_data"} and not has_errors
+        if accepted and status in {"expected_skip", "expected_no_data"}:
+            accepted = bool(result.get("reason"))
         refresh_results.append(
             {
                 "task_name": spec.task_name,
                 "update_type": spec.update_type,
-                "result": result,
+                "result": task_receipt({
+                    "task_name": spec.task_name, "status": status or "error", "result": result,
+                }),
+                "accepted": accepted,
             }
         )
 
     after = await collect_profile_status(profile, target_date)
+    failed = [item["task_name"] for item in refresh_results if not item["accepted"]]
+    stale = [item["task_name"] for item in after["items"] if item["stale"]]
     return {
+        "status": "failed" if failed or stale else "success",
+        "failed_tasks": failed,
+        "stale_tasks": stale,
         "profile": profile,
         "target_date": target_date.isoformat(),
         "before": before,
@@ -251,6 +273,7 @@ def emit_payload(payload: Dict[str, Any], as_json: bool) -> None:
     print(f"refresh_results={len(payload['refresh_results'])}")
     for item in payload["refresh_results"]:
         print(f"  - ran {item['task_name']} update_type={item['update_type']} result={item['result']}")
+    print(f"status={payload['status']} failed_tasks={payload['failed_tasks']} stale_tasks={payload['stale_tasks']}")
     print(f"after needs_refresh={after['needs_refresh']}")
     for item in after["items"]:
         print(
@@ -270,12 +293,14 @@ def main(argv: List[str] | None = None) -> int:
         logger.error("Interrupted by user.")
         return 130
     except Exception as exc:
-        logger.exception("Failed to run dependency refresh.")
+        logger.error("Failed to run dependency refresh (%s)", type(exc).__name__)
         if args.json:
-            print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+            print(json.dumps({"status": "error", "error_type": type(exc).__name__}, ensure_ascii=False))
         return 1
 
     emit_payload(payload, as_json=bool(args.json))
+    if args.mode == "refresh" and payload["status"] != "success":
+        return 1
     return 0
 
 

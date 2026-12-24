@@ -339,3 +339,71 @@ async def test_smart_refresh_interval_allows_expired_table(monkeypatch):
 
     assert date_range == {"start_date": "20260508", "end_date": "20260520"}
     assert db.latest_date_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persistent, permanent_gap", [(False, False), (True, False), (False, True)])
+async def test_production_collection_resumes_only_failed_unsaved_stream_batches(
+    monkeypatch, persistent, permanent_gap
+):
+    from collections import Counter
+    from unittest.mock import AsyncMock
+
+    from scripts.production.data_updaters.tushare import data_collection_smart_update_production as production
+
+    fetches = Counter()
+
+    class RecoveringFetcher(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def fetch_batch(self, params, stop_event=None):
+            batch = params["batch"]
+            fetches[batch] += 1
+            if batch == 2 and (persistent or fetches[batch] == 1):
+                raise TimeoutError("temporary")
+            if permanent_gap and batch == 3:
+                raise ValueError("invalid data")
+            return await super().fetch_batch(params, stop_event)
+
+    db = _StreamingDB()
+    task = RecoveringFetcher(
+        db_connection=db, update_type=UpdateTypes.SMART,
+        task_config={"stream_batches": True, "stream_update_types": ["smart"],
+                     "concurrent_limit": 1, "stream_save_batch_size": 1, "max_retries": 1,
+                     "continue_on_stream_batch_failure": True},
+    )
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    updater = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        result = await updater.execute_task_with_retry(task.name)
+    finally:
+        updater.executor.shutdown()
+    expected = [1, 2] if permanent_gap else [1, 3] if persistent else [1, 2, 3]
+    assert sorted(chunk["batch"].item() for chunk in db.saved_chunks) == expected
+    assert factory.await_count == 1
+    assert fetches == {1: 1, 2: 3 if persistent else 2, 3: 1}
+    assert result["result"]["rows"] == len(expected)
+    assert result["result"]["failed_batches"] == int(persistent or permanent_gap)
+    assert result["status"] == ("partial_success" if persistent or permanent_gap else "success")
+
+
+@pytest.mark.asyncio
+async def test_fetch_error_is_classified_but_ambiguous_save_error_is_not(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    task = _StreamingBatchFetcherTask(
+        db_connection=_StreamingDB(), update_type=UpdateTypes.FULL,
+        task_config={"stream_batches": False},
+    )
+    good_data = pd.DataFrame({"batch": [1], "value": [10]})
+    monkeypatch.setattr(task, "_fetch_data", AsyncMock(side_effect=[TimeoutError(), good_data]))
+    monkeypatch.setattr(task, "_save_data", AsyncMock(side_effect=TimeoutError()))
+    first = await task.execute()
+    second = await task.execute()
+    assert first["status"] == second["status"] == "error"
+    assert first["retryable"] is True
+    assert second["retryable"] is False

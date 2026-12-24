@@ -129,6 +129,12 @@ python scripts/production/factor_calculators/g_factor/start_parallel_g_factor_ca
 
 G 因子依赖同日期已有 P 因子数据。
 
+## 生产采集的重试和续跑
+
+生产采集器采用一次初始执行加 `--max_retries` 次重试，等待 `--retry_delay` 秒。临时网络故障、限流或服务端故障进入有上限的重试。认证和业务验证失败直接保留失败。取消信号会结束退避等待。保存结果不明时先核对数据和回执。
+
+允许继续处理单批失败的流式任务会保留已保存的数据，在当前进程内仅重取明确未保存且可重试的失败批次。最终回执累计各轮已保存行数和剩余缺口。基金概况和费率跨进程继续使用本月业务键和源站证据定位缺项。其他任务重启后按任务、日期或业务键核查缺口，再执行定向补采。
+
 ## 市场择时依赖刷新
 
 ```bash
@@ -136,6 +142,8 @@ python scripts/production/refresh_market_timing_dependencies.py --profile alphas
 python scripts/production/refresh_market_timing_dependencies.py --profile betanavigator --mode refresh
 python scripts/production/refresh_market_timing_dependencies.py --profile betanavigator --mode check --json
 ```
+
+`refresh` 根据任务结果和刷新后的水位判定退出码。关键任务失败、部分成功或水位仍落后时返回 `1`，JSON 同时列出 `failed_tasks` 与 `stale_tasks`。`check` 通过 `needs_refresh` 报告是否需要刷新。
 
 当前 profile：
 

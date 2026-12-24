@@ -153,3 +153,60 @@ async def test_cancelled_collection_task_is_not_counted_as_failed(monkeypatch):
         assert value.stats["cancelled_tasks"] == 1
     finally:
         value.executor.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raises, terminal_status, expected_calls", [
+    (False, "success", 2), (True, "success", 2),
+    (False, "error", 3), (True, "error", 3),
+])
+async def test_collection_retries_only_to_budget(monkeypatch, updater, raises, terminal_status, expected_calls):
+    updater.max_retries, updater.retry_delay = 2, 0
+    transient = TimeoutError() if raises else {"status": "error", "retryable": True}
+    outcomes = ([transient, {"status": "success"}] if terminal_status == "success" else [transient] * 3)
+    task = SimpleNamespace(data_source="fixture", supports_incremental_update=lambda: True,
+                           execute=AsyncMock(side_effect=outcomes))
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    result = await updater.execute_task_with_retry("daily_a")
+    assert (result["status"], result["attempts"]) == (terminal_status, expected_calls)
+    assert factory.await_count == task.execute.await_count == expected_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", [
+    ValueError("invalid request"),
+    {"status": "error", "retryable": False},
+    {"status": "partial_success", "retryable": True, "rows": 3},
+    {"status": "error", "retryable": True, "committed_rows": 2},
+    {"status": "error", "retryable": True, "validation": False},
+])
+async def test_collection_does_not_restart_permanent_or_committed_results(monkeypatch, updater, outcome):
+    task = SimpleNamespace(data_source="fixture", supports_incremental_update=lambda: True,
+                           execute=AsyncMock(side_effect=[outcome]))
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", AsyncMock(return_value=task))
+    result = await updater.execute_task_with_retry("daily_a")
+    assert result["attempts"] == task.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_stop_signal_interrupts_collection_retry_wait(monkeypatch, updater):
+    import asyncio
+
+    attempted = asyncio.Event()
+    updater.stop_event = asyncio.Event()
+    updater.retry_delay = 60
+
+    async def execute(**_):
+        attempted.set()
+        return {"status": "error", "retryable": True}
+
+    task = SimpleNamespace(data_source="fixture", supports_incremental_update=lambda: True, execute=execute)
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    job = asyncio.create_task(updater.execute_task_with_retry("daily_a"))
+    await attempted.wait()
+    updater.stop_event.set()
+    result = await asyncio.wait_for(job, timeout=2)
+    assert result["status"] == "cancelled"
+    assert factory.await_count == 1

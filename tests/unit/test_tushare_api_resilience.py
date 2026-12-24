@@ -364,3 +364,30 @@ def test_tushare_api_redacts_token_from_log_payload():
 
     assert redacted["token"] == "***REDACTED***"
     assert payload["token"] == "secret-token"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("http_status, provider_code, attempts, error_name", [
+    (200, 40203, 3, "TransientCollectionError"),
+    (429, None, 1, "TransientCollectionError"),
+    (403, None, 1, "TushareAuthError"),
+])
+async def test_tushare_failure_classification_is_bounded(
+    monkeypatch, http_status, provider_code, attempts, error_name,
+):
+    from unittest.mock import AsyncMock
+    from alphahome.common.collection_retry import is_transient_collection_error
+
+    api = TushareAPI(token="test", rate_limit_delay=0)
+    monkeypatch.setattr(api, "_wait_for_rate_limit_slot", AsyncMock())
+    fake_session = _FakeStatusClientSession(
+        [_FakeResponse(http_status, {"code": provider_code, "msg": "private"})] * attempts
+    )
+    monkeypatch.setattr(tushare_api_module.aiohttp, "ClientSession", lambda **_: fake_session)
+    with pytest.raises((tushare_api_module.TransientCollectionError,
+                        tushare_api_module.TushareAuthError)) as error:
+        await api.query(api_name="daily", max_retries=3)
+    assert fake_session.post_calls == attempts
+    assert type(error.value).__name__ == error_name
+    assert is_transient_collection_error(error.value) == (http_status != 403)
+    assert "private" not in str(error.value)

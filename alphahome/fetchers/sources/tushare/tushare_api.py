@@ -10,6 +10,7 @@ import pandas as pd
 from aiolimiter import AsyncLimiter
 
 from alphahome.common.config_manager import redact_sensitive_config
+from alphahome.common.collection_retry import TransientCollectionError
 from alphahome.fetchers.exceptions import TushareAuthError
 
 if TYPE_CHECKING:
@@ -346,13 +347,14 @@ class TushareAPI:
                 result: Optional[Dict[str, Any]] = None
                 last_error: Optional[BaseException] = None
 
+                rate_limit_retries = 0
                 for attempt in range(1, max_retries + 1):
                     if stop_event and stop_event.is_set():
                         raise asyncio.CancelledError
 
                     try:
                         retry_http_error = False
-                        # 允许 40203（速率限制）在内部等待并继续请求，不计入连接层重试策略
+                        # Bound provider throttling separately for each page.
                         while True:
                             await self._wait_for_rate_limit_slot(api_name)
                             current_semaphore = self._get_semaphore_for_api(api_name)
@@ -375,6 +377,10 @@ class TushareAPI:
                                             await _sleep_with_stop(delay)
                                             retry_http_error = True
                                             break
+                                        if response.status in (401, 403):
+                                            raise TushareAuthError(f"Tushare HTTP {response.status}")
+                                        if response.status in (408, 429) or 500 <= response.status < 600:
+                                            raise TransientCollectionError(f"Tushare HTTP {response.status}")
                                         raise ValueError(
                                             f"Tushare API 请求失败({api_name})，状态码: {response.status}"
                                         )
@@ -385,7 +391,9 @@ class TushareAPI:
                                 break
 
                             if result.get("code") == 40203:
-                                error_msg = result.get("msg", "未知错误")
+                                rate_limit_retries += 1
+                                if rate_limit_retries >= max_retries:
+                                    raise TransientCollectionError("Tushare provider rate limit exhausted (40203)")
                                 self.logger.warning(
                                     f"Tushare API 返回速率限制错误 ({api_name})。将等待 {self.rate_limit_delay} 秒后重试当前页面的请求。"
                                 )
@@ -432,6 +440,8 @@ class TushareAPI:
 
                         break
 
+                    except aiohttp.ClientSSLError:
+                        raise ValueError("Tushare TLS verification failed") from None
                     except (
                         aiohttp.client_exceptions.ServerDisconnectedError,
                         aiohttp.ClientConnectionError,
@@ -551,6 +561,7 @@ class TushareAPI:
         max_consecutive_empty_before_stop = 3  # 新增：连续多少次空页后停止的阈值
         request_count = 0  # 用于日志记录分页次数
         # 分页循环
+        rate_limit_retries = 0
         while has_more:
             request_count += 1
             self.logger.debug(
@@ -618,6 +629,9 @@ class TushareAPI:
                                     f"Tushare API 返回错误 ({api_name}): Code: {self._error_code(result)}"
                                 )
                                 if result.get("code") == 40203:
+                                    rate_limit_retries += 1
+                                    if rate_limit_retries >= max_retries:
+                                        raise TransientCollectionError("Tushare provider rate limit exhausted (40203)")
                                     self.logger.warning(
                                         f"Tushare API 返回速率限制错误 ({api_name})。"
                                         f"将等待 {self.rate_limit_delay} 秒后重试当前页面的请求。"
@@ -705,6 +719,7 @@ class TushareAPI:
                                     f"TushareAPI.query ({api_name}): 第 {request_count} 次分页判断为最后一页 (items: {len(items)} < effective_page_size: {effective_page_size})."
                                 )  # 新增日志
                             else:
+                                rate_limit_retries = 0
                                 offset += len(
                                     items
                                 )  #  Tushare的offset是基于条目数，不是页数

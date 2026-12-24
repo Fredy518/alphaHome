@@ -27,7 +27,8 @@ def task_receipt(result: Mapping[str, Any]) -> dict[str, Any]:
         value = result.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             record[key] = value
-    for key in ("rows", "processed_rows", "saved_rows", "committed_rows", "error_records", "failed_batches"):
+    for key in ("rows", "processed_rows", "saved_rows", "committed_rows", "error_records",
+                "failed_batches", "retryable_failed_batches", "saved_batches"):
         value = payload.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
             record[key] = value

@@ -494,41 +494,6 @@ class TinySoftP0InfoArrayTask(TinySoftTask):
         finally:
             reset_calendar_db_manager(calendar_token)
 
-    async def _fetch_stream_batch_with_retry(
-        self,
-        batch: Dict[str, Any],
-        *,
-        stop_event: Optional[asyncio.Event],
-    ) -> Dict[str, Any]:
-        last_error = None
-        for attempt in range(self.max_retries):
-            if stop_event and stop_event.is_set():
-                raise asyncio.CancelledError(f"{self.name} 流式批次拉取被取消")
-            try:
-                params = await self.prepare_params(batch)
-                data = await self.fetch_batch(params, stop_event=stop_event)
-                return {"success": True, "batch": batch, "params": params, "data": data}
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                last_error = e
-                self.logger.warning(
-                    "'%s' - Streaming batch %s failed on attempt %s/%s. Error: %s",
-                    self.name,
-                    batch,
-                    attempt + 1,
-                    self.max_retries,
-                    e,
-                )
-                if attempt + 1 < self.max_retries:
-                    await asyncio.sleep(self.retry_delay * (attempt + 1))
-
-        return {
-            "success": False,
-            "batch": batch,
-            "error": str(last_error) if last_error else "unknown batch failure",
-        }
-
     async def _process_stream_frame(
         self,
         raw_data: pd.DataFrame,
@@ -623,9 +588,7 @@ class TinySoftP0InfoArrayTask(TinySoftTask):
         **kwargs: Any,
     ) -> Dict[str, Any]:
         self.logger.info("'%s' - Streaming fetch/process/save enabled.", self.name)
-        await self._pre_execute(stop_event=stop_event, **kwargs)
-
-        batches = await self._get_effective_batch_list(**kwargs)
+        batches = await self._get_stream_batches(stop_event, kwargs)
         if not batches:
             self.logger.info("'%s' - No batches to process. Task finished.", self.name)
             result = {"status": "no_data", "rows": 0}
@@ -732,8 +695,6 @@ class TinySoftP0InfoArrayTask(TinySoftTask):
                         failed_batches.append(batch_result)
                         if not continue_on_failure:
                             update_stream_progress(1)
-                            for item in pending:
-                                item.cancel()
                             sample = batch_result.get("error", "unknown batch failure")
                             raise RuntimeError(f"'{self.name}' - Streaming batch failed: {sample}")
                         update_stream_progress(1)
@@ -772,6 +733,10 @@ class TinySoftP0InfoArrayTask(TinySoftTask):
                     schedule_next()
             await flush_save_buffer()
         finally:
+            for item in pending:
+                item.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
             progress_bar.close()
 
         status = "no_data" if total_rows == 0 and not failed_batches else "success"
@@ -795,6 +760,7 @@ class TinySoftP0InfoArrayTask(TinySoftTask):
             },
         }
         await self._post_execute(final_result, stop_event=stop_event)
+        self._record_stream_gaps(final_result, failed_batches, kwargs)
         self.logger.info("任务执行完成: %s", final_result)
         return final_result
 

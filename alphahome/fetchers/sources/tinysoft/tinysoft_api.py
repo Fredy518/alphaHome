@@ -21,6 +21,8 @@ from typing import Any, Iterable, List, Optional
 
 import pandas as pd
 
+from alphahome.common.collection_retry import TransientCollectionError
+
 try:
     import pyTSL
 except ImportError:
@@ -31,7 +33,7 @@ class TinySoftAPIError(Exception):
     """Tinysoft API 调用错误。"""
 
 
-class TinySoftRateLimitError(TinySoftAPIError):
+class TinySoftRateLimitError(TinySoftAPIError, TransientCollectionError):
     """Tinysoft API 限流错误。"""
 
 

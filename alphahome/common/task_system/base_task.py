@@ -154,6 +154,9 @@ class BaseTask(ABC):
         3. 验证数据 (_validate_data)
         4. 保存数据 (_save_data)
         """
+        from ..collection_retry import is_transient_collection_error
+
+        fetching = False
         self.logger.info(f"开始执行任务: {self.name} (类型: {self.task_type})")
 
         try:
@@ -168,7 +171,9 @@ class BaseTask(ABC):
 
             # 获取数据
             self.logger.info(f"获取数据，参数: {kwargs}")
+            fetching = True
             data = await self._fetch_data(stop_event=stop_event, **kwargs)
+            fetching = False
 
             if stop_event and stop_event.is_set():
                 raise asyncio.CancelledError("任务在 _fetch_data 后被取消")
@@ -248,7 +253,9 @@ class BaseTask(ABC):
             self.logger.error(
                 f"任务执行失败: 类型={type(e).__name__}, 错误={str(e)}", exc_info=True
             )
-            return self._handle_error(e)
+            failure = self._handle_error(e)
+            failure["retryable"] = fetching and is_transient_collection_error(e)
+            return failure
 
     # 新增：多表数据获取支持
     async def fetch_multiple_sources(self, source_configs, **kwargs):

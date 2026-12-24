@@ -7,6 +7,11 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 from tqdm.asyncio import tqdm
 
+from ...common.collection_retry import (
+    TransientCollectionError,
+    is_transient_collection_error,
+    wait_for_collection_retry,
+)
 from ...common.task_system.base_task import BaseTask
 from ...common.constants import UpdateTypes
 
@@ -384,39 +389,8 @@ class FetcherTask(BaseTask, ABC):
         failed_batches: List[Dict[str, Any]] = []
         
         async def process_batch_with_retry(batch):
-            last_error = None
-            for attempt in range(self.max_retries):
-                if stop_event and stop_event.is_set():
-                    progress_bar.close()
-                    raise asyncio.CancelledError
-                try:
-                    async with semaphore:
-                        params = await self.prepare_params(batch)
-                        return {
-                            "success": True,
-                            "batch": batch,
-                            "data": await self.fetch_batch(params, stop_event=stop_event),
-                        }
-                except asyncio.CancelledError:
-                    raise  # Propagate cancellation
-                except Exception as e:
-                    last_error = e
-                    self.logger.warning(
-                        f"'{self.name}' - Batch {batch} failed on attempt {attempt + 1}/{self.max_retries}. Error: {e}"
-                    )
-                    if attempt + 1 == self.max_retries:
-                        self.logger.error(f"'{self.name}' - Batch {batch} failed after all retries.")
-                        return {
-                            "success": False,
-                            "batch": batch,
-                            "error": str(last_error),
-                        }
-                    await asyncio.sleep(self.retry_delay * (attempt + 1))
-            return {
-                "success": False,
-                "batch": batch,
-                "error": str(last_error) if last_error else "unknown batch failure",
-            }
+            async with semaphore:
+                return await self._fetch_batch_with_retry(batch, stop_event=stop_event)
 
         tasks = []
         for batch in batches:
@@ -454,7 +428,9 @@ class FetcherTask(BaseTask, ABC):
                 f"batch={item.get('batch')}, error={item.get('error')}"
                 for item in failed_batches[:3]
             )
-            raise RuntimeError(
+            error_type = (TransientCollectionError if all(item.get("retryable") for item in failed_batches)
+                          else RuntimeError)
+            raise error_type(
                 f"'{self.name}' - {len(failed_batches)}/{len(batches)} batches failed; "
                 f"aborting save to avoid partial data. Sample errors: {sample_errors}"
             )
@@ -487,39 +463,45 @@ class FetcherTask(BaseTask, ABC):
             reset_calendar_db_manager(calendar_token)
 
     async def _fetch_stream_batch_with_retry(
-        self,
-        batch: Any,
-        *,
-        stop_event: Optional[asyncio.Event],
+        self, batch: Any, *, stop_event: Optional[asyncio.Event],
     ) -> Dict[str, Any]:
-        last_error = None
-        for attempt in range(self.max_retries):
+        return await self._fetch_batch_with_retry(batch, stop_event=stop_event)
+
+    async def _fetch_batch_with_retry(
+        self, batch: Any, *, stop_event: Optional[asyncio.Event],
+    ) -> Dict[str, Any]:
+        if stop_event and stop_event.is_set():
+            raise asyncio.CancelledError
+        try:
+            params = await self.prepare_params(batch)
+        except Exception as error:
+            self.logger.warning("%s batch preparation failed (%s)", self.name, type(error).__name__)
+            return {
+                "success": False, "batch": batch, "error": type(error).__name__,
+                "retryable": is_transient_collection_error(error),
+            }
+        attempts = max(1, self.max_retries)
+        for attempt in range(1, attempts + 1):
             if stop_event and stop_event.is_set():
                 raise asyncio.CancelledError
             try:
-                params = await self.prepare_params(batch)
                 data = await self.fetch_batch(params, stop_event=stop_event)
                 return {"success": True, "batch": batch, "params": params, "data": data}
             except asyncio.CancelledError:
                 raise
-            except Exception as e:
-                last_error = e
+            except Exception as error:
+                retryable = is_transient_collection_error(error)
                 self.logger.warning(
-                    "'%s' - Streaming batch %s failed on attempt %s/%s. Error: %s",
-                    self.name,
-                    batch,
-                    attempt + 1,
-                    self.max_retries,
-                    e,
+                    "%s batch fetch failed on attempt %s/%s (%s)",
+                    self.name, attempt, attempts, type(error).__name__,
                 )
-                if attempt + 1 < self.max_retries:
-                    await asyncio.sleep(self.retry_delay * (attempt + 1))
-
-        return {
-            "success": False,
-            "batch": batch,
-            "error": str(last_error) if last_error else "unknown batch failure",
-        }
+                if not retryable or attempt == attempts:
+                    return {
+                        "success": False, "batch": batch,
+                        "error": type(error).__name__, "retryable": retryable,
+                    }
+                if not await wait_for_collection_retry(self.retry_delay * attempt, stop_event):
+                    raise asyncio.CancelledError
 
     async def _process_validate_stream_frame(
         self,
@@ -616,9 +598,7 @@ class FetcherTask(BaseTask, ABC):
         **kwargs: Any,
     ) -> Dict[str, Any]:
         self.logger.info("'%s' - Streaming fetch/process/save enabled.", self.name)
-        await self._pre_execute(stop_event=stop_event, **kwargs)
-
-        batches = await self._get_effective_batch_list(**kwargs)
+        batches = await self._get_stream_batches(stop_event, kwargs)
         if not batches:
             self.logger.info("'%s' - No batches to process. Task finished.", self.name)
             return {"status": "no_data", "rows": 0, "task": self.name}
@@ -770,6 +750,7 @@ class FetcherTask(BaseTask, ABC):
                     schedule_next()
             await flush_save_buffer()
         finally:
+            await cancel_pending()
             progress_bar.close()
 
         status = "no_data" if total_rows == 0 and not failed_batches else "success"
@@ -793,8 +774,34 @@ class FetcherTask(BaseTask, ABC):
             },
         }
         await self._post_execute(final_result, stop_event=stop_event)
+        self._record_stream_gaps(final_result, failed_batches, kwargs)
         self.logger.info("任务执行完成: %s", final_result)
         return final_result
+
+    async def _get_stream_batches(self, stop_event, kwargs):
+        resume = kwargs.pop("_resume_stream_batches", None)
+        self._stream_retry_state = None
+        if resume is not None:
+            return resume
+        await self._pre_execute(stop_event=stop_event, **kwargs)
+        return await self._get_effective_batch_list(**kwargs)
+
+    def _record_stream_gaps(self, result, failed_batches, kwargs):
+        retryable_batches = [item["batch"] for item in failed_batches if item.get("retryable")]
+        if (retryable_batches and result.get("validation") is True
+                and result.get("status") in {"partial_success", "error"}):
+            result["retryable_failed_batches"] = len(retryable_batches)
+            self._stream_retry_state = (retryable_batches, kwargs)
+
+    async def resume_failed_stream_batches(self, stop_event=None):
+        """Re-fetch only known unsaved batches from this task instance."""
+        state = getattr(self, "_stream_retry_state", None)
+        if state is None:
+            raise ValueError("No resumable collection gaps")
+        batches, kwargs = state
+        return await self._execute_streaming(
+            stop_event=stop_event, _resume_stream_batches=batches, **kwargs,
+        )
 
     async def execute(
         self,
