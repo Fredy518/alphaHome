@@ -251,6 +251,40 @@ def _compare_frames(
     }
 
 
+def _identity_digest(value) -> str:
+    payload = json.dumps(_json_value(value), sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _product_scope(frame: pd.DataFrame) -> str:
+    fields = ["master_code", "fund_code", "category"]
+    if frame.empty or frame[fields].isna().any().any():
+        raise DataUnavailable("RUN_SCHEMA", "Each run needs a nonempty, identified product scope")
+    return _identity_digest(sorted(frame[fields].astype(str).itertuples(index=False, name=None)))
+
+
+def _run_identity(manifest, product_scope, protocol_sha256):
+    """The same upstream files alone do not identify estimates or their publication rights."""
+    return _identity_digest({
+        "identity_version": 2,
+        "valuation_date": manifest["valuation_date"],
+        "information_cutoff": manifest["information_cutoff"],
+        "model_family": manifest.get("model_family", "equity"),
+        "scope_version": manifest.get("scope_version", "configured"),
+        "config_hash": manifest["config_hash"],
+        "input_hash": manifest["input_hash"],
+        "code_hash": manifest["code_hash"],
+        "previous_state_hash": manifest.get("previous_state_hash") or "none",
+        "product_scope": product_scope,
+        "frozen_scope": manifest.get("frozen_scope_audit"),
+        "formal_publication": bool(manifest.get("formal_publication")),
+        "acceptance_id": manifest.get("acceptance_id"),
+        "final_holdout_opened": bool(manifest.get("final_holdout_opened")),
+        "acceptance_override": manifest.get("acceptance_override"),
+        "protocol_sha256": protocol_sha256,
+    })
+
+
 class FundposDatabase:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -377,10 +411,18 @@ class FundposDatabase:
         missing_assets = [a for a in assets if a not in estimates]
         if missing_assets:
             raise DataUnavailable("RUN_SCHEMA", ", ".join(missing_assets))
-        identity = "|".join(str(manifest.get(k)) for k in
+        legacy_identity = "|".join(str(manifest.get(k)) for k in
             ("valuation_date", "information_cutoff", "model_family", "scope_version",
              "config_hash", "input_hash", "code_hash"))
-        logical_key = hashlib.sha256(identity.encode()).hexdigest()
+        protocol_filename = manifest.get("protocol_file") or {
+            "fixed_income_plus": "v3_validation_protocol.json",
+            "convertible_dominant": self.settings.values.get("convertible_dominant", {}).get(
+                "protocol_file", "v3_convertible_dominant_protocol.json"
+            ),
+        }.get(family, "validation_protocol.json")
+        protocol_hash = file_hash(self.settings.root / "config" / protocol_filename)
+        product_scope = _product_scope(estimates)
+        logical_key = _run_identity(manifest, product_scope, protocol_hash)
         return {
             "manifest": manifest,
             "estimates": estimates,
@@ -388,6 +430,10 @@ class FundposDatabase:
             "scenarios": scenarios,
             "assets": assets,
             "logical_run_key": logical_key,
+            "legacy_run_key": hashlib.sha256(legacy_identity.encode()).hexdigest(),
+            "requested_run_id": manifest["run_id"],
+            "product_scope_sha256": product_scope,
+            "protocol_sha256": protocol_hash,
             "manifest_sha256": file_hash(manifest_path),
             "estimate_rows": len(estimates),
             "aggregate_rows": len(aggregates),
@@ -867,6 +913,70 @@ class FundposDatabase:
             ],
         )
 
+    def _resolve_run(self, cursor, data, *, registered_only=False):
+        """Resolve verified aliases while still accepting equivalent legacy-key rows."""
+        requested_id = data["requested_run_id"]
+        cursor.execute(
+            """WITH requested AS (
+                   SELECT re.run_id,bool_or(s.content_sha256=%s) AS exact
+                   FROM fundpos.evidence_snapshot s JOIN fundpos.run_evidence re USING(evidence_id)
+                   WHERE s.evidence_type='run_manifest' AND re.evidence_role='run_manifest'
+                     AND s.metadata->>'requested_run_id'=%s
+                   GROUP BY re.run_id
+               )
+               SELECT r.run_id,r.logical_run_key,r.manifest,m.protocol_sha256,
+                      r.manifest_sha256=%s OR coalesce(e.exact,false) AS exact_manifest,
+                      e.run_id IS NOT NULL AS registered_request
+               FROM fundpos.estimation_run r
+               JOIN fundpos.model_registry m USING(model_version)
+               LEFT JOIN requested e ON e.run_id=r.run_id
+               WHERE r.run_id=%s OR e.run_id IS NOT NULL
+                   OR (NOT %s AND r.logical_run_key IN (%s,%s))
+               ORDER BY r.run_id""",
+            (data["manifest_sha256"], requested_id, data["manifest_sha256"], requested_id,
+             registered_only, data["logical_run_key"], data["legacy_run_key"]),
+        )
+        candidates = cursor.fetchall()
+        matched = []
+        for actual_id, logical_key, stored_manifest, protocol, exact, registered in candidates:
+            explicit = registered or actual_id == requested_id
+            if explicit and not exact:
+                raise ProtocolError("Requested run ID is already bound to a different manifest")
+            products = _fetch_frame(
+                cursor,
+                """SELECT product_id AS master_code, representative_share AS fund_code, category
+                   FROM fundpos.fund_estimate WHERE run_id=%s""",
+                (actual_id,),
+            )
+            try:
+                scope = _product_scope(products)
+            except DataUnavailable:
+                scope = None
+            expected = (
+                _run_identity(data["manifest"], data["product_scope_sha256"], protocol)
+                if registered_only else data["logical_run_key"]
+            )
+            equivalent = scope is not None and _run_identity(stored_manifest, scope, protocol) == expected
+            if equivalent:
+                matched.append((actual_id, logical_key))
+            elif explicit or logical_key == data["logical_run_key"]:
+                raise ProtocolError("Stored run identity or product scope differs from the request")
+        if len(matched) > 1:
+            raise ProtocolError("More than one stored run matches this identity")
+        return matched[0] if matched else None
+
+    def _verify_database_results(self, cursor, data, run_id):
+        checks = self._reconcile_rows(cursor, data, run_id)
+        if any(
+            check[key] for check in checks.values()
+            for key in ("missing_rows", "extra_rows", "value_mismatches")
+        ):
+            failed = [name for name, check in checks.items() if any(
+                check[key] for key in ("missing_rows", "extra_rows", "value_mismatches")
+            )]
+            raise ProtocolError("Stored estimate results differ: " + ", ".join(failed))
+        return checks
+
     def ingest_run(self, run: Path, *, commit=False):
         data = self.preflight_run(run)
         if not commit:
@@ -884,14 +994,7 @@ class FundposDatabase:
         run_id = m["run_id"]
         family = m.get("model_family", "equity")
         model_version = f"{family}:{m['configuration']['model']['name']}:{m['code_hash'][:16]}"
-        protocol_filename = m.get("protocol_file") or {
-            "fixed_income_plus": "v3_validation_protocol.json",
-            "convertible_dominant": self.settings.values.get(
-                "convertible_dominant", {}
-            ).get("protocol_file", "v3_convertible_dominant_protocol.json"),
-        }.get(family, "validation_protocol.json")
-        protocol_path = self.settings.root / "config" / protocol_filename
-        protocol_hash = file_hash(protocol_path)
+        protocol_hash = data["protocol_sha256"]
         owner_exception = _owner_exception(m.get("acceptance_override"))
         formal_publication_eligible = bool(
             m.get("formal_publication", False)
@@ -914,16 +1017,10 @@ class FundposDatabase:
             try:
                 with connection.transaction(), connection.cursor() as cursor:
                     cursor.execute("SELECT pg_advisory_xact_lock(%s)", (lock,))
-                    cursor.execute(
-                        "SELECT run_id FROM fundpos.estimation_run WHERE logical_run_key=%s",
-                        (data["logical_run_key"],),
-                    )
-                    existing = cursor.fetchone()
+                    existing = self._resolve_run(cursor, data)
                     if existing:
-                        existing_run_id = existing[0]
-                        self._insert_scenario_exposures(
-                            cursor, existing_run_id, scenario_exposures
-                        )
+                        existing_run_id, stored_key = existing
+                        checks = self._verify_database_results(cursor, data, existing_run_id)
                         evidence_id = self._upsert_run_manifest_evidence(
                             cursor,
                             run_id=existing_run_id,
@@ -940,17 +1037,22 @@ class FundposDatabase:
                             (logical_run_key,run_id,status,detail)
                             VALUES(%s,%s,'reused',%s::jsonb)""",
                             (
-                                data["logical_run_key"],
+                                stored_key,
                                 existing_run_id,
-                                _json({"requested_run_id": run_id}),
+                                _json({"requested_run_id": run_id,
+                                       "product_scope_sha256": data["product_scope_sha256"]}),
                             ),
                         )
                         return {
                             "status": "reused",
                             "run_id": existing_run_id,
-                            "logical_run_key": data["logical_run_key"],
-                            "estimate_rows": len(estimates),
-                            "scenario_exposure_rows": len(scenario_exposures),
+                            "requested_run_id": run_id,
+                            "logical_run_key": stored_key,
+                            "product_scope_sha256": data["product_scope_sha256"],
+                            "estimate_rows": checks["fund_estimate"]["actual_rows"],
+                            "exposure_rows": checks["fund_exposure"]["actual_rows"],
+                            "aggregate_rows": checks["group_estimate"]["actual_rows"],
+                            "scenario_exposure_rows": checks["fund_scenario_exposure"]["actual_rows"],
                             **evidence_stats,
                         }
                     cursor.execute("INSERT INTO fundpos.estimation_attempt(logical_run_key,run_id,status) VALUES(%s,%s,'started')",
@@ -958,6 +1060,12 @@ class FundposDatabase:
                     cursor.execute("""INSERT INTO fundpos.model_registry(model_version,model_family,code_sha256,protocol_sha256,parameters,status,final_holdout_opened)
                         VALUES(%s,%s,%s,%s,%s::jsonb,'research',false) ON CONFLICT(model_version) DO NOTHING""",
                         (model_version, family, m["code_hash"], protocol_hash, _json(m["configuration"]["model"])))
+                    cursor.execute(
+                        "SELECT protocol_sha256 FROM fundpos.model_registry WHERE model_version=%s",
+                        (model_version,),
+                    )
+                    if cursor.fetchone()[0] != protocol_hash:
+                        raise ProtocolError("Model registry uses a different validation protocol")
                     cursor.execute("""INSERT INTO fundpos.estimation_run(run_id,logical_run_key,model_version,model_family,scope_version,
                         valuation_date,information_cutoff,input_sha256,config_sha256,code_sha256,manifest_sha256,source_data_through,status,
                         formal_publication_eligible,final_holdout_opened,manifest,created_at)
@@ -1028,6 +1136,7 @@ class FundposDatabase:
                                     asset_status != "complete",
                                 ),
                             )
+                    self._verify_database_results(cursor, data, run_id)
                     evidence_id = self._upsert_run_manifest_evidence(
                         cursor,
                         run_id=run_id,
@@ -1059,9 +1168,10 @@ class FundposDatabase:
                 except psycopg.Error:
                     connection.rollback()
                 raise
-        return {"status": "committed", "run_id": run_id, "logical_run_key": data["logical_run_key"],
+        return {"status": "committed", "run_id": run_id, "requested_run_id": run_id,
+                "logical_run_key": data["logical_run_key"], "product_scope_sha256": data["product_scope_sha256"],
                 "estimate_rows": len(estimates), "exposure_rows": len(exposure_rows),
-                "scenario_exposure_rows": len(scenario_exposures),
+                "aggregate_rows": len(aggregates), "scenario_exposure_rows": len(scenario_exposures),
                 **evidence_stats}
 
     def preflight_validation(self, path: Path):
@@ -1208,14 +1318,25 @@ class FundposDatabase:
             "status": result_status
         }
 
+    @staticmethod
+    def _lock_publication(cursor, publication_key):
+        # The first publication has no row available for a row lock. Hold the
+        # same per-key transaction lock for publishing and revocation.
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('fundpos.publication'), hashtext(%s))",
+            (publication_key,),
+        )
+
     def publish(self, run_id: str, validation_id: str, publication_key: str):
         with self.connect() as connection, connection.transaction(), connection.cursor() as cursor:
+            self._lock_publication(cursor, publication_key)
             cursor.execute("""SELECT r.formal_publication_eligible,v.status,v.phase,v.final_holdout_opened,
                 EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id)
                 AND NOT EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id AND g.status<>'complete'),
                 v.metrics->'acceptance_override'
                 FROM fundpos.estimation_run r JOIN fundpos.validation_result v ON v.model_version=r.model_version
-                WHERE r.run_id=%s AND v.validation_id=%s""", (run_id, validation_id))
+                WHERE r.run_id=%s AND v.validation_id=%s AND v.scope_version=r.scope_version""", (run_id, validation_id))
             row = cursor.fetchone()
             owner_exception = _owner_exception(row[5]) if row and row[5] else None
             standard_approval = bool(
@@ -1241,89 +1362,145 @@ class FundposDatabase:
                 )
             approval_mode = "project_owner_exception" if exception_approval else "standard"
             cursor.execute(
-                """SELECT run_id,validation_id FROM fundpos.publication
-                WHERE publication_key=%s AND is_current FOR UPDATE""",
-                (publication_key,),
+                """SELECT validation_id,is_current,revoked_at FROM fundpos.publication
+                   WHERE publication_key=%s AND run_id=%s""",
+                (publication_key, run_id),
             )
-            current = cursor.fetchone()
-            if current == (run_id, validation_id):
+            existing = cursor.fetchone()
+            if existing:
+                if existing[0] != validation_id:
+                    raise ProtocolError("This run was already published using a different validation")
                 return {
                     "status": "reused",
                     "publication_key": publication_key,
                     "run_id": run_id,
+                    "validation_id": validation_id,
+                    "is_current": bool(existing[1] and existing[2] is None),
                     "approval_mode": approval_mode,
                 }
-            cursor.execute("UPDATE fundpos.publication SET is_current=false WHERE publication_key=%s AND is_current", (publication_key,))
+
+            cursor.execute(
+                """SELECT p.run_id, candidate.model_family=active.model_family
+                       AND candidate.scope_version=active.scope_version,
+                       (candidate.valuation_date,candidate.information_cutoff,candidate.created_at,candidate.run_id)
+                       < (active.valuation_date,active.information_cutoff,active.created_at,active.run_id)
+                   FROM fundpos.publication p
+                   JOIN fundpos.estimation_run active ON active.run_id=p.run_id
+                   JOIN fundpos.estimation_run candidate ON candidate.run_id=%s
+                   WHERE p.publication_key=%s AND p.is_current""",
+                (run_id, publication_key),
+            )
+            current = cursor.fetchone()
+            if current and not current[1]:
+                raise ProtocolError("Publication key belongs to a different model family or scope")
+            if current and current[2]:
+                return {
+                    "status": "superseded", "run_id": run_id, "validation_id": validation_id,
+                    "publication_key": publication_key, "current_run_id": current[0], "is_current": False,
+                }
+
+            cursor.execute(
+                "UPDATE fundpos.publication SET is_current=false WHERE publication_key=%s AND is_current",
+                (publication_key,),
+            )
             cursor.execute(
                 """INSERT INTO fundpos.publication
-                (publication_key,run_id,validation_id) VALUES(%s,%s,%s)""",
+                (publication_key,run_id,validation_id,published_at) VALUES(%s,%s,%s,clock_timestamp())""",
                 (publication_key, run_id, validation_id),
             )
             cursor.execute("""INSERT INTO fundpos.publication_event
-                (publication_key,run_id,event_type,detail)
-                VALUES(%s,%s,'published',%s::jsonb)""",
+                (publication_key,run_id,event_type,event_at,detail)
+                VALUES(%s,%s,'published',clock_timestamp(),%s::jsonb)""",
                 (publication_key, run_id, _json({"approval_mode": approval_mode})))
             return {
                 "status": "published",
                 "publication_key": publication_key,
                 "run_id": run_id,
+                "validation_id": validation_id,
+                "is_current": True,
                 "approval_mode": approval_mode,
             }
 
     def revoke(self, publication_key: str, reason: str):
         with self.connect() as connection, connection.transaction(), connection.cursor() as cursor:
-            cursor.execute("SELECT run_id FROM fundpos.publication WHERE publication_key=%s AND is_current FOR UPDATE", (publication_key,))
+            self._lock_publication(cursor, publication_key)
+            cursor.execute(
+                "SELECT run_id FROM fundpos.publication WHERE publication_key=%s AND is_current",
+                (publication_key,),
+            )
             row = cursor.fetchone()
             if not row:
                 raise DataUnavailable("NO_CURRENT_PUBLICATION", publication_key)
-            cursor.execute("UPDATE fundpos.publication SET is_current=false,revoked_at=now() WHERE publication_key=%s AND is_current", (publication_key,))
-            cursor.execute("INSERT INTO fundpos.publication_event(publication_key,run_id,event_type,detail) VALUES(%s,%s,'revoked',%s::jsonb)",
-                           (publication_key, row[0], _json({"reason": reason})))
+            cursor.execute("""UPDATE fundpos.publication SET is_current=false,revoked_at=clock_timestamp()
+                WHERE publication_key=%s AND is_current""", (publication_key,))
+            cursor.execute("""INSERT INTO fundpos.publication_event(publication_key,run_id,event_type,event_at,detail)
+                VALUES(%s,%s,'revoked',clock_timestamp(),%s::jsonb)""",
+                (publication_key, row[0], _json({"reason": reason})))
             cursor.execute("""UPDATE fundpos.publication SET is_current=true WHERE publication_id=(SELECT publication_id
-                FROM fundpos.publication WHERE publication_key=%s AND revoked_at IS NULL ORDER BY published_at DESC LIMIT 1)""",
-                (publication_key,))
+                FROM fundpos.publication WHERE publication_key=%s AND revoked_at IS NULL
+                ORDER BY published_at DESC,publication_id DESC LIMIT 1)""", (publication_key,))
 
-    def reconcile(self, run: Path):
+    def reconcile(self, run: Path, *, expected_run_id: str | None = None):
         data = self.preflight_run(run)
-        run_id = data["manifest"]["run_id"]
         with self.connect(read_only=True) as connection, connection.cursor() as cursor:
-            database_funds = _fetch_frame(
-                cursor,
-                """SELECT valuation_date,product_id,representative_share,category,status,
-                reason,aum,aum_date,stock_weight,convertible_bond_weight,
-                ordinary_bond_weight,financing_weight,stock_quality,
-                convertible_bond_quality,ordinary_bond_quality,proxy_ratio,
-                holdings_report_date,constraint_error,return_mae,r2,condition_number
-                FROM fundpos.fund_estimate WHERE run_id=%s""",
-                (run_id,),
-            )
-            database_exposures = _fetch_frame(
-                cursor,
-                """SELECT valuation_date,product_id,asset_code,denominator,exposure,
-                value_status,diagnostic_only FROM fundpos.fund_exposure WHERE run_id=%s""",
-                (run_id,),
-            )
-            database_groups = _fetch_frame(
-                cursor,
-                """SELECT group_key,category,weighting,status,universe_count,valid_count,
-                count_coverage,aum_coverage,aum_known_count,known_aum
-                FROM fundpos.group_estimate WHERE run_id=%s""",
-                (run_id,),
-            )
-            database_group_exposures = _fetch_frame(
-                cursor,
-                """SELECT group_key,weighting,asset_code,denominator,exposure,value_status,
-                universe_count,valid_count,count_coverage,aum_coverage,diagnostic_only
-                FROM fundpos.group_exposure WHERE run_id=%s""",
-                (run_id,),
-            )
-            database_scenario_exposures = _fetch_frame(
-                cursor,
-                """SELECT valuation_date,product_id,scenario_code,asset_code,
-                denominator,exposure,is_primary,diagnostic_only
-                FROM fundpos.fund_scenario_exposure WHERE run_id=%s""",
-                (run_id,),
-            )
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            resolved = self._resolve_run(cursor, data, registered_only=True)
+            if resolved is None:
+                raise DataUnavailable("RUN_NOT_REGISTERED", data["requested_run_id"])
+            run_id, _ = resolved
+            if expected_run_id is not None and run_id != expected_run_id:
+                raise ProtocolError("Reconciliation resolved a different stored run ID")
+            checks = self._reconcile_rows(cursor, data, run_id)
+        passed = all(not check[key] for check in checks.values()
+                     for key in ("missing_rows", "extra_rows", "value_mismatches"))
+        return {
+            "status": "passed" if passed else "failed",
+            "run_id": run_id,
+            "requested_run_id": data["requested_run_id"],
+            "product_scope_sha256": data["product_scope_sha256"],
+            "canonical_store": "alphadb.fundpos",
+            "comparison_source": "immutable_run_parquet",
+            "database_checks": checks,
+        }
+
+    def _reconcile_rows(self, cursor, data, run_id):
+        database_funds = _fetch_frame(
+            cursor,
+            """SELECT valuation_date,product_id,representative_share,category,status,
+            reason,aum,aum_date,stock_weight,convertible_bond_weight,
+            ordinary_bond_weight,financing_weight,stock_quality,
+            convertible_bond_quality,ordinary_bond_quality,proxy_ratio,
+            holdings_report_date,constraint_error,return_mae,r2,condition_number
+            FROM fundpos.fund_estimate WHERE run_id=%s""",
+            (run_id,),
+        )
+        database_exposures = _fetch_frame(
+            cursor,
+            """SELECT valuation_date,product_id,asset_code,denominator,exposure,
+            value_status,diagnostic_only FROM fundpos.fund_exposure WHERE run_id=%s""",
+            (run_id,),
+        )
+        database_groups = _fetch_frame(
+            cursor,
+            """SELECT group_key,category,weighting,status,universe_count,valid_count,
+            count_coverage,aum_coverage,aum_known_count,known_aum
+            FROM fundpos.group_estimate WHERE run_id=%s""",
+            (run_id,),
+        )
+        database_group_exposures = _fetch_frame(
+            cursor,
+            """SELECT group_key,weighting,asset_code,denominator,exposure,value_status,
+            universe_count,valid_count,count_coverage,aum_coverage,diagnostic_only
+            FROM fundpos.group_exposure WHERE run_id=%s""",
+            (run_id,),
+        )
+        database_scenario_exposures = _fetch_frame(
+            cursor,
+            """SELECT valuation_date,product_id,scenario_code,asset_code,
+            denominator,exposure,is_primary,diagnostic_only
+            FROM fundpos.fund_scenario_exposure WHERE run_id=%s""",
+            (run_id,),
+        )
 
         estimates, aggregates, scenarios, assets = (
             data["estimates"],
@@ -1490,27 +1667,13 @@ class FundposDatabase:
             columns=["exposure", "is_primary", "diagnostic_only"],
         )
 
-        checks = {
+        return {
             "fund_estimate": fund_check,
             "fund_exposure": exposure_check,
             "group_estimate": group_check,
             "group_exposure": group_exposure_check,
             "fund_scenario_exposure": scenario_exposure_check,
         }
-        database_passed = all(
-            check["missing_rows"] == 0
-            and check["extra_rows"] == 0
-            and check["value_mismatches"] == 0
-            for check in checks.values()
-        )
-        result = {
-            "status": "passed" if database_passed else "failed",
-            "run_id": run_id,
-            "canonical_store": "alphadb.fundpos",
-            "comparison_source": "immutable_run_parquet",
-            "database_checks": checks,
-        }
-        return result
 
     def query_estimates(
         self,

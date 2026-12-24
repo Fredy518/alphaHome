@@ -115,6 +115,8 @@ def parser():
             p.add_argument("--run", type=Path, required=True)
             if name == "ingest":
                 p.add_argument("--commit", action="store_true")
+            else:
+                p.add_argument("--run-id", help="Require the reconciliation to resolve to this stored run ID")
         if name == "ingest-validation":
             p.add_argument("--validation", type=Path, required=True)
             p.add_argument("--commit", action="store_true")
@@ -122,6 +124,7 @@ def parser():
             p.add_argument("--run", type=Path, required=True)
             p.add_argument("--validation", type=Path, required=True)
             p.add_argument("--key", required=True)
+            p.add_argument("--run-id", help="Publish an already reconciled stored run")
         if name == "revoke-publication":
             p.add_argument("--key", required=True)
             p.add_argument("--reason", required=True)
@@ -211,13 +214,19 @@ def execute(args):
             args.validation.resolve(), commit=args.commit
         )
     if args.command == "reconcile":
-        return FundposDatabase(settings).reconcile(args.run.resolve())
+        return FundposDatabase(settings).reconcile(args.run.resolve(), expected_run_id=args.run_id)
     if args.command == "publish":
         database = FundposDatabase(settings)
-        ingested = database.ingest_run(args.run.resolve(), commit=True)
+        if args.run_id is None:
+            verified = database.ingest_run(args.run.resolve(), commit=True)
+        else:
+            verified = database.reconcile(args.run.resolve(), expected_run_id=args.run_id)
+            if verified["status"] != "passed":
+                raise ProtocolError("The requested stored run did not reconcile")
         validation = database.ingest_validation(args.validation.resolve(), commit=True)
-        database.publish(ingested["run_id"], validation["validation_id"], args.key)
-        return {"status": "published", "publication_key": args.key, "run_id": ingested["run_id"]}
+        publication = database.publish(verified["run_id"], validation["validation_id"], args.key)
+        return {**publication, "requested_run_id": verified["requested_run_id"],
+                "product_scope_sha256": verified["product_scope_sha256"]}
     if args.command == "revoke-publication":
         FundposDatabase(settings).revoke(args.key, args.reason)
         return {"status": "revoked", "publication_key": args.key}
@@ -533,6 +542,10 @@ def main():
     try:
         result = execute(args)
         print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
+        if args.command == "publish" and result.get("is_current") is not True:
+            raise SystemExit(2)
+        if args.command == "reconcile" and result.get("status") != "passed":
+            raise SystemExit(2)
     except (DataUnavailable, ProtocolError, ValueError, FileNotFoundError) as exc:
         print(json.dumps({"status": "blocked", "error": str(exc)}, ensure_ascii=False))
         raise SystemExit(2) from None

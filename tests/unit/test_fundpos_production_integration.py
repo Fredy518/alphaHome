@@ -234,3 +234,72 @@ def test_liquidation_accounts_for_missing_product_without_inflating_coverage():
     skip["share_liquidation_dates"]["006952.OF"] = "2026-12-01"
     with pytest.raises(FundposProductionError, match="Invalid liquidation"):
         assess_run_manifest(manifest, **opts)
+
+
+@pytest.mark.parametrize("mismatch", ["none", "reconciliation", "publication"])
+def test_run_family_verifies_actual_run_and_product_scope(tmp_path, monkeypatch, mismatch):
+    from alphahome.integrations.fundpos import production
+
+    config = _config(tmp_path, publication_validations={"fixed_income_plus": "validation.json"},
+                     publication_keys={"fixed_income_plus": "key"})
+    runner = FundposProductionRunner(config)
+    run = tmp_path / "requested"
+    run.mkdir()
+    (run / "manifest.json").write_text(
+        json.dumps({"run_id": "request-id", "frozen_scope_audit": {"frozen_count": 1}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runner, "_estimate", lambda *a: {"run": str(run)})
+    monkeypatch.setattr(production, "assess_run_manifest", lambda *a, **kw: {"valuation_date": "2026-12-24"})
+    calls = []
+    def engine(command, *args):
+        calls.append(command)
+        evidence = {"requested_run_id": "request-id", "run_id": "stored-id", "product_scope_sha256": "scope-digest"}
+        if command == "ingest":
+            return {"status": "reused", **evidence}
+        assert args[args.index("--run-id") + 1] == "stored-id"
+        if command == "reconcile":
+            return {"status": "passed", **evidence,
+                    "run_id": "request-id" if mismatch == "reconciliation" else "stored-id"}
+        return {"status": "reused", **evidence, "is_current": mismatch != "publication"}
+    monkeypatch.setattr(runner, "_engine", engine)
+
+    if mismatch == "none":
+        result = runner._run_family("fixed_income_plus", date="latest", cutoff=None, mode="publish")
+        assert result["run_id"] == "stored-id" and result["requested_run_id"] == "request-id"
+        assert result["product_scope_sha256"] == "scope-digest"
+    else:
+        with pytest.raises(FundposProductionError, match=mismatch):
+            runner._run_family("fixed_income_plus", date="latest", cutoff=None, mode="publish")
+    assert calls == (["ingest", "reconcile"] if mismatch == "reconciliation" else ["ingest", "reconcile", "publish"])
+
+
+def test_busy_runner_saves_own_receipt_without_replacing_latest(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    config = _config(tmp_path)
+    config.state_dir.mkdir()
+    latest = config.state_dir / "latest.json"
+    latest.write_text('{"status":"prior"}', encoding="utf-8")
+    owner = FundposProductionRunner(config)
+    contender = FundposProductionRunner(config)
+    locked, finish = Event(), Event()
+
+    def preflight():
+        locked.set()
+        assert finish.wait(10)
+        return {"source_revision": "test"}
+    monkeypatch.setattr(owner, "preflight", preflight)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(owner.run, mode="check")
+        try:
+            assert locked.wait(10)
+            result = contender.run(mode="check")
+            assert result["status"] == "failed" and "active" in result["error"]
+            assert json.loads(latest.read_text(encoding="utf-8"))["status"] == "prior"
+        finally:
+            finish.set()
+        assert first.result(timeout=10)["status"] == "passed"
+    assert json.loads(latest.read_text(encoding="utf-8"))["status"] == "passed"
+    assert len(list((config.state_dir / "runs").glob("*.json"))) == 2

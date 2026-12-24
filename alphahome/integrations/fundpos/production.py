@@ -594,17 +594,26 @@ class FundposProductionRunner:
             str(run_path),
             "--commit",
         )
-        reconciliation = self._engine(
-            "reconcile",
-            "--config",
-            str(self.config.engine_config),
-            "--run",
-            str(run_path),
-        )
-        if reconciliation.get("status") != "passed":
-            raise FundposProductionError(f"{family} reconciliation did not pass")
+        requested_id = manifest["run_id"]
+        actual_id = ingest.get("run_id")
+        product_scope = ingest.get("product_scope_sha256")
+        if (ingest.get("status") not in {"committed", "reused"} or not actual_id
+                or ingest.get("requested_run_id", requested_id) != requested_id):
+            raise FundposProductionError(f"{family} ingest returned inconsistent run identity")
+        if actual_id != requested_id and not product_scope:
+            raise FundposProductionError(f"{family} engine did not verify the reused product scope")
+        reconcile_args = ["reconcile", "--config", str(self.config.engine_config), "--run", str(run_path)]
+        if product_scope:
+            reconcile_args.extend(("--run-id", actual_id))
+        reconciliation = self._engine(*reconcile_args)
+        if (reconciliation.get("status") != "passed" or reconciliation.get("run_id") != actual_id
+                or (product_scope and (reconciliation.get("requested_run_id") != requested_id
+                                      or reconciliation.get("product_scope_sha256") != product_scope))):
+            raise FundposProductionError(f"{family} reconciliation did not pass for the ingested run and scope")
         publication = None
         if mode == "publish":
+            if not product_scope:
+                raise FundposProductionError(f"{family} publication needs an engine with verified product scope")
             validation = self.config.publication_validations.get(family)
             publication_key = self.config.publication_keys.get(family)
             if not validation or not publication_key:
@@ -617,15 +626,25 @@ class FundposProductionRunner:
                 str(self.config.engine_config),
                 "--run",
                 str(run_path),
+                "--run-id",
+                actual_id,
                 "--validation",
                 str(_path(validation)),
                 "--key",
                 publication_key,
             )
+            if (publication.get("status") not in {"published", "reused"}
+                    or publication.get("is_current") is not True
+                    or publication.get("run_id") != actual_id
+                    or publication.get("requested_run_id") != requested_id
+                    or publication.get("product_scope_sha256") != product_scope):
+                raise FundposProductionError(f"{family} publication did not select the reconciled run and scope")
         return {
             "family": family,
             "run": str(run_path),
-            "run_id": manifest["run_id"],
+            "run_id": actual_id,
+            "requested_run_id": requested_id,
+            "product_scope_sha256": product_scope,
             "assessment": assessment,
             "ingest": ingest,
             "reconciliation": reconciliation,
@@ -699,31 +718,36 @@ class FundposProductionRunner:
         }
         self.config.state_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S_%f")
-        try:
-            with _exclusive_lock(self.config.state_dir / ".run.lock"):
-                summary["preflight"] = self.preflight()
-                if selected_mode != "check":
-                    for family in selected_families:
-                        summary["families"].append(
-                            self._run_family(
-                                family,
-                                date=date,
-                                cutoff=cutoff,
-                                mode=selected_mode,
-                            )
-                        )
-                summary["status"] = "passed"
-                summary["finished_at"] = datetime.now().astimezone().isoformat()
-                if selected_mode in {"shadow", "publish"}:
-                    summary["observation"] = self._record_shadow_day(summary)
-        # Scheduled runs must persist unexpected solver, I/O, and database failures.
-        except Exception as exc:  # noqa: BLE001
+        receipt = self.config.state_dir / "runs" / f"{timestamp}.json"
+
+        def record_failure(exc: Exception) -> None:
             summary.update(
                 status="failed",
                 finished_at=datetime.now().astimezone().isoformat(),
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
-        _atomic_json(self.config.state_dir / "runs" / f"{timestamp}.json", summary)
-        _atomic_json(self.config.state_dir / "latest.json", summary)
+
+        try:
+            with _exclusive_lock(self.config.state_dir / ".run.lock"):
+                try:
+                    summary["preflight"] = self.preflight()
+                    if selected_mode != "check":
+                        for family in selected_families:
+                            summary["families"].append(
+                                self._run_family(family, date=date, cutoff=cutoff, mode=selected_mode)
+                            )
+                    summary["status"] = "passed"
+                    summary["finished_at"] = datetime.now().astimezone().isoformat()
+                    if selected_mode in {"shadow", "publish"}:
+                        summary["observation"] = self._record_shadow_day(summary)
+                except Exception as exc:  # Scheduled runs need terminal failure evidence.
+                    record_failure(exc)
+                _atomic_json(receipt, summary)
+                _atomic_json(self.config.state_dir / "latest.json", summary)
+        except Exception as exc:
+            # A contending process may record its own attempt. The lock owner
+            # alone updates the shared pointer.
+            record_failure(exc)
+            _atomic_json(receipt, summary)
         return summary

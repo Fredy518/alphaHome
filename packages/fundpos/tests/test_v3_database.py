@@ -288,3 +288,36 @@ def test_database_reconciliation_distinguishes_null_and_zero():
         columns=["value"],
     )
     assert result["value_mismatches"] == 1
+
+
+def test_publish_cli_uses_existing_canonical_run_and_real_status(monkeypatch, settings, tmp_path):
+    from fundpos import cli
+
+    class Database:
+        def __init__(self, config):
+            pass
+
+        def ingest_run(self, *args, **kwargs):
+            pytest.fail("The CLI must reconcile the already ingested alias")
+
+        def reconcile(self, path, *, expected_run_id):
+            assert path == (tmp_path / "requested").resolve()
+            assert expected_run_id == "stored"
+            return {"status": "passed", "run_id": "stored", "requested_run_id": "request",
+                    "product_scope_sha256": "scope"}
+
+        def ingest_validation(self, path, *, commit):
+            assert commit
+            return {"validation_id": "approved"}
+
+        def publish(self, run_id, validation_id, key):
+            assert (run_id, validation_id, key) == ("stored", "approved", "key")
+            return {"status": "reused", "run_id": run_id, "is_current": True}
+
+    monkeypatch.setattr(cli, "FundposDatabase", Database)
+    args = cli.parser().parse_args(["publish", "--config", str(settings.root / "config/default.toml"),
+                                    "--run", str(tmp_path / "requested"), "--run-id", "stored",
+                                    "--validation", str(tmp_path / "validation.json"), "--key", "key"])
+    result = cli.execute(args)
+    assert result == {"status": "reused", "run_id": "stored", "is_current": True,
+                      "requested_run_id": "request", "product_scope_sha256": "scope"}
