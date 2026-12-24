@@ -195,13 +195,13 @@ class TinySoftOPIAPI:
             return
         lowered = {str(k).lower(): v for k, v in payload.items()}
         code = lowered.get("code", lowered.get("error_code", lowered.get("status")))
-        message = lowered.get("message", lowered.get("msg", lowered.get("error")))
         has_data = any(key in lowered for key in ("data", "result", "value", "rows", "body", "res"))
         if code is None or has_data:
             return
         code_text = str(code).strip()
         if code_text and code_text not in {"0", "200", "success", "ok"}:
-            raise TinySoftAPIError(f"Tinysoft OPI returned error: code={code}, message={message}")
+            safe_code = code if isinstance(code, int) else "unknown"
+            raise TinySoftAPIError(f"Tinysoft OPI returned error: code={safe_code}")
 
     @staticmethod
     def _is_rate_limit_payload(payload: Any) -> bool:
@@ -259,7 +259,7 @@ class TinySoftOPIAPI:
             return True
         raise TinySoftRateLimitError(
             "Tinysoft OPI HTTP 429: request limit or concurrent session limit exceeded "
-            f"after {max_attempts} attempts. Response: {decoded}"
+            f"after {max_attempts} attempts."
         )
 
     async def _request_json(
@@ -271,8 +271,8 @@ class TinySoftOPIAPI:
         timeout_ms: Optional[int] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Any:
-        if not self.base_url:
-            raise TinySoftAPIError("Tinysoft OPI base_url is empty.")
+        if not self.base_url.lower().startswith("https://"):
+            raise TinySoftAPIError("Tinysoft OPI requires HTTPS")
 
         timeout = int(timeout_ms or self.timeout_ms or self.DEFAULT_TIMEOUT_MS)
         headers = self._headers(service=service, extra=extra_headers)
@@ -297,14 +297,14 @@ class TinySoftOPIAPI:
                 client_timeout = aiohttp.ClientTimeout(total=max(0.001, timeout / 1000.0))
                 try:
                     session = await self._get_session()
-                    async with session.post(url, headers=headers, json=payload, timeout=client_timeout) as resp:
+                    async with session.post(url, headers=headers, json=payload, timeout=client_timeout, allow_redirects=False) as resp:
                         status = int(resp.status)
                         response_headers = dict(resp.headers)
                         body = await resp.read()
                 except asyncio.TimeoutError as exc:
                     raise TinySoftAPIError(f"Tinysoft OPI request timeout: timeout_ms={timeout}") from exc
                 except aiohttp.ClientError as exc:
-                    raise TinySoftAPIError(f"Tinysoft OPI request failed: {exc}") from exc
+                    raise TinySoftAPIError(f"Tinysoft OPI request failed ({type(exc).__name__})") from None
 
             decoded = self._decode_body(body)
             if (status == 429 or self._is_rate_limit_payload(decoded)) and await self._retry_or_raise_rate_limit(
@@ -315,7 +315,7 @@ class TinySoftOPIAPI:
             ):
                 continue
             if status < 200 or status >= 300:
-                raise TinySoftAPIError(f"Tinysoft OPI HTTP {status}: {decoded}")
+                raise TinySoftAPIError(f"Tinysoft OPI HTTP {status}")
             self._maybe_raise_payload_error(decoded)
             return decoded
 
@@ -414,8 +414,6 @@ class TinySoftOPIAPI:
     def _cycle_to_tsl_expr(cycle: str) -> str:
         raw = str(cycle or "").strip()
         lowered = raw.lower()
-        if lowered.startswith("cy_") and lowered.endswith(")"):
-            return raw
         mapping = {
             "1m": "cy_1m()",
             "1min": "cy_1m()",
@@ -442,20 +440,15 @@ class TinySoftOPIAPI:
             "daily": "cy_day()",
             "日线": "cy_day()",
         }
+        if lowered in mapping.values():
+            return lowered
         if lowered in mapping:
             return mapping[lowered]
         raise ValueError(f"Unsupported Tinysoft OPI cycle: {cycle}")
 
     @staticmethod
     def _format_select_field(field: Any) -> str:
-        raw = str(field or "").strip()
-        if not raw:
-            raise ValueError("Tinysoft OPI field cannot be empty")
-        if raw.lower() == "date":
-            return 'datetimetostr(["date"]) as "date"'
-        if raw.startswith("[") or " as " in raw.lower() or "(" in raw:
-            return raw
-        return f'["{raw}"]'
+        return TinySoftAPI._format_market_select_field(field)
 
     @classmethod
     def _build_markettable_tsl(
@@ -725,7 +718,7 @@ class TinySoftOPIAPI:
             raise asyncio.CancelledError("Tinysoft OPI call_dataframe cancelled")
         stock_selector = self._format_stock_selector(stocks)
         select_part = TinySoftAPI._format_infotable_select_fields(fields)
-        where_part = f" where {where_clause}" if where_clause else ""
+        where_part = TinySoftAPI._where_part(where_clause)
         tsl_code = (
             f"return select {select_part} from infotable {int(table_id)} of {stock_selector}"
             f"{where_part} end;"
@@ -751,7 +744,7 @@ class TinySoftOPIAPI:
         if stop_event and stop_event.is_set():
             raise asyncio.CancelledError("Tinysoft OPI call_dataframe_table cancelled")
         select_part = TinySoftAPI._format_infotable_select_fields(fields)
-        where_part = f" where {where_clause}" if where_clause else ""
+        where_part = TinySoftAPI._where_part(where_clause)
         tsl_code = f"return select {select_part} from infotable {int(table_id)}{where_part} end;"
         return await self.exec(
             tsl_code,

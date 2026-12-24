@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 import pandas as pd
 from aiolimiter import AsyncLimiter
 
+from alphahome.common.config_manager import redact_sensitive_config
 from alphahome.fetchers.exceptions import TushareAuthError
 
 if TYPE_CHECKING:
@@ -105,7 +106,7 @@ class TushareAPI:
             rate_limit_delay (int): 触发速率限制后的等待时间（秒）。
         """
         self.token = token
-        self.http_url = "http://api.tushare.pro"
+        self.http_url = "https://api.tushare.pro"
         self.logger = logger or logging.getLogger(__name__)
         self._session = None  # aiohttp.ClientSession
         self._rate_limiter = AsyncLimiter(
@@ -230,10 +231,17 @@ class TushareAPI:
     @staticmethod
     def _redact_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         """Return a log-safe payload copy without exposing API credentials."""
-        safe_payload = payload.copy()
-        if safe_payload.get("token"):
-            safe_payload["token"] = "***REDACTED***"
-        return safe_payload
+        return redact_sensitive_config(payload)
+
+    @staticmethod
+    def _error_code(result):
+        code = result.get("code")
+        return code if isinstance(code, int) else "unknown"
+
+    def _post(self, session, payload):
+        if self.http_url != "https://api.tushare.pro":
+            raise ValueError("Unexpected Tushare endpoint")
+        return session.post(self.http_url, json=payload, allow_redirects=False)
 
     async def query(
         self,
@@ -319,7 +327,7 @@ class TushareAPI:
             while has_more:
                 request_count += 1
                 self.logger.debug(
-                    f"TushareAPI.query ({api_name}): 开始第 {request_count} 次分页请求. Offset: {offset}, EffectivePageSize: {effective_page_size}, Params: {params}"
+                    f"TushareAPI.query ({api_name}): 开始第 {request_count} 次分页请求. Offset: {offset}, EffectivePageSize: {effective_page_size}, Params: {self._redact_payload(params)}"
                 )
 
                 page_params = params.copy()
@@ -354,11 +362,10 @@ class TushareAPI:
                                         f"并发控制 ({api_name}): 获取 Semaphore 许可 (当前并发上限: {current_semaphore._value if hasattr(current_semaphore, '_value') else 'N/A'})"
                                     )
 
-                                async with session.post(self.http_url, json=payload) as response:
+                                async with self._post(session, payload) as response:
                                     if response.status != 200:
-                                        error_text = await response.text()
                                         self.logger.error(
-                                            f"Tushare API 请求失败 ({api_name}): 状态码: {response.status}, URL: {self.http_url}, Payload: {self._redact_payload(payload)}, 响应: {error_text}"
+                                            f"Tushare API 请求失败 ({api_name}): 状态码: {response.status}"
                                         )
                                         if 500 <= response.status < 600 and attempt < max_retries:
                                             delay = _retry_delay_seconds(attempt)
@@ -369,7 +376,7 @@ class TushareAPI:
                                             retry_http_error = True
                                             break
                                         raise ValueError(
-                                            f"Tushare API 请求失败({api_name})，状态码: {response.status}, 响应: {error_text}"
+                                            f"Tushare API 请求失败({api_name})，状态码: {response.status}"
                                         )
 
                                     result = await response.json()
@@ -380,7 +387,7 @@ class TushareAPI:
                             if result.get("code") == 40203:
                                 error_msg = result.get("msg", "未知错误")
                                 self.logger.warning(
-                                    f"Tushare API 返回速率限制错误 ({api_name}): {error_msg}。将等待 {self.rate_limit_delay} 秒后重试当前页面的请求。"
+                                    f"Tushare API 返回速率限制错误 ({api_name})。将等待 {self.rate_limit_delay} 秒后重试当前页面的请求。"
                                 )
                                 await _sleep_with_stop(float(self.rate_limit_delay))
                                 result = None
@@ -392,16 +399,16 @@ class TushareAPI:
                             continue
 
                         if result is None:
-                            raise RuntimeError(f"Tushare API ({api_name}) 未获得有效响应。参数: {params}")
+                            raise RuntimeError(f"Tushare API ({api_name}) 未获得有效响应。参数: {self._redact_payload(params)}")
 
                         if result.get("code") != 0:
                             error_msg = result.get("msg", "未知错误")
                             self.logger.error(
-                                f"Tushare API 返回错误 ({api_name}): Code: {result.get('code')}, Msg: {error_msg}, Payload: {self._redact_payload(payload)}"
+                                f"Tushare API 返回错误 ({api_name}): Code: {self._error_code(result)}"
                             )
                             if result.get("code") == 50101 and self._is_offset_limit_50101(error_msg, params):
                                 self.logger.warning(
-                                    f"Tushare API 返回offset限制错误 ({api_name}): {error_msg}。将启动智能时间拆分处理。"
+                                    f"Tushare API 返回offset限制错误 ({api_name})。将启动智能时间拆分处理。"
                                 )
                                 try:
                                     split_result = await self._handle_offset_limit_error(
@@ -420,7 +427,7 @@ class TushareAPI:
                                         f"Tushare API 50101错误且智能拆分失败 ({api_name}): {split_error}"
                                     )
                             raise ValueError(
-                                f"Tushare API 返回错误 ({api_name}): Code: {result.get('code')}, Msg: {error_msg}"
+                                f"Tushare API 返回错误 ({api_name}): Code: {self._error_code(result)}"
                             )
 
                         break
@@ -432,12 +439,17 @@ class TushareAPI:
                         aiohttp.ClientOSError,
                         asyncio.TimeoutError,
                     ) as e:
-                        last_error = e
+                        if isinstance(e, aiohttp.ServerDisconnectedError):
+                            last_error = aiohttp.ServerDisconnectedError("Tushare disconnected")
+                        elif isinstance(e, asyncio.TimeoutError):
+                            last_error = asyncio.TimeoutError("Tushare timeout")
+                        else:
+                            last_error = aiohttp.ClientConnectionError("Tushare transport failure")
                         if attempt >= max_retries:
-                            raise
+                            raise last_error from None
                         delay = _retry_delay_seconds(attempt)
                         self.logger.warning(
-                            f"Tushare API 连接异常 ({api_name})，将重试 {attempt}/{max_retries}，等待 {delay:.1f}s。错误: {e}"
+                            f"Tushare API 连接异常 ({api_name})，将重试 {attempt}/{max_retries}，等待 {delay:.1f}s。错误类型: {type(e).__name__}"
                         )
                         await _sleep_with_stop(delay)
                         continue
@@ -510,7 +522,7 @@ class TushareAPI:
         if combined_data.empty:
             return pd.DataFrame()
         self.logger.debug(
-            f"API {api_name} (参数: {params}) 通过分页共获取 {len(combined_data)} 条记录。"
+            f"API {api_name} (参数: {self._redact_payload(params)}) 通过分页共获取 {len(combined_data)} 条记录。"
         )
         return combined_data
 
@@ -542,7 +554,7 @@ class TushareAPI:
         while has_more:
             request_count += 1
             self.logger.debug(
-                f"TushareAPI.query ({api_name}): 开始第 {request_count} 次分页请求. Offset: {offset}, EffectivePageSize: {effective_page_size}, Params: {params}"
+                f"TushareAPI.query ({api_name}): 开始第 {request_count} 次分页请求. Offset: {offset}, EffectivePageSize: {effective_page_size}, Params: {self._redact_payload(params)}"
             )  # 新增日志
 
             # 1. 等待速率限制槽位 (针对本次分页的HTTP请求)
@@ -569,11 +581,11 @@ class TushareAPI:
 
                     if offset > 0:
                         self.logger.debug(
-                            f"分页请求 ({api_name}): offset={offset}, limit={page_params['limit']}, params={params}"
+                            f"分页请求 ({api_name}): offset={offset}, limit={page_params['limit']}, params={self._redact_payload(params)}"
                         )
                     else:
                         self.logger.debug(
-                            f"首次请求 ({api_name}): offset={offset}, limit={page_params['limit']}, params={params}"
+                            f"首次请求 ({api_name}): offset={offset}, limit={page_params['limit']}, params={self._redact_payload(params)}"
                         )
 
                     payload = {
@@ -590,25 +602,24 @@ class TushareAPI:
                         sock_read=90    # 读取超时 90 秒
                     )
                     async with aiohttp.ClientSession(timeout=timeout) as session:
-                        async with session.post(self.http_url, json=payload) as response:
+                        async with self._post(session, payload) as response:
                             if response.status != 200:
-                                error_text = await response.text()
                                 self.logger.error(
-                                    f"Tushare API 请求失败 ({api_name}): 状态码: {response.status}, URL: {self.http_url}, Payload: {self._redact_payload(payload)}, 响应: {error_text}"
+                                    f"Tushare API 请求失败 ({api_name}): 状态码: {response.status}"
                                 )
                                 raise ValueError(
-                                    f"Tushare API 请求失败({api_name})，状态码: {response.status}, 响应: {error_text}"
+                                    f"Tushare API 请求失败({api_name})，状态码: {response.status}"
                                 )
 
                             result = await response.json()
                             if result.get("code") != 0:
                                 error_msg = result.get("msg", "未知错误")
                                 self.logger.error(
-                                    f"Tushare API 返回错误 ({api_name}): Code: {result.get('code')}, Msg: {error_msg}, Payload: {self._redact_payload(payload)}"
+                                    f"Tushare API 返回错误 ({api_name}): Code: {self._error_code(result)}"
                                 )
                                 if result.get("code") == 40203:
                                     self.logger.warning(
-                                        f"Tushare API 返回速率限制错误 ({api_name}): {error_msg}。"
+                                        f"Tushare API 返回速率限制错误 ({api_name})。"
                                         f"将等待 {self.rate_limit_delay} 秒后重试当前页面的请求。"
                                     )
                                     # 使用循环来优雅地处理取消
@@ -620,7 +631,7 @@ class TushareAPI:
                                     continue  # 继续外层循环以重试
                                 elif result.get("code") == 50101 and self._is_offset_limit_50101(error_msg, params):
                                     self.logger.warning(
-                                        f"Tushare API 返回offset限制错误 ({api_name}): {error_msg}。"
+                                        f"Tushare API 返回offset限制错误 ({api_name})。"
                                         f"将启动智能时间拆分处理。"
                                     )
                                     # 调用智能时间拆分处理方法
@@ -641,7 +652,7 @@ class TushareAPI:
                                             f"Tushare API 50101错误且智能拆分失败 ({api_name}): {split_error}"
                                         )
                                 raise ValueError(
-                                    f"Tushare API 返回错误 ({api_name}): Code: {result.get('code')}, Msg: {error_msg}"
+                                    f"Tushare API 返回错误 ({api_name}): Code: {self._error_code(result)}"
                                 )
 
                             data = result.get("data", {})
@@ -664,7 +675,7 @@ class TushareAPI:
                                     not all_data and consecutive_empty_pages >= 1
                                 ):  # 如果一开始就没数据，且已尝试1次以上空页
                                     self.logger.debug(
-                                        f"({api_name}) 首次/早期分页即连续 {consecutive_empty_pages} 次返回空数据，提前结束分页。Params: {params}"
+                                        f"({api_name}) 首次/早期分页即连续 {consecutive_empty_pages} 次返回空数据，提前结束分页。Params: {self._redact_payload(params)}"
                                     )
                                     has_more = False  # 强制结束
                                 elif (
@@ -672,7 +683,7 @@ class TushareAPI:
                                     >= max_consecutive_empty_before_stop
                                 ):
                                     self.logger.debug(
-                                        f"({api_name}) 连续 {consecutive_empty_pages} 次分页返回空数据，提前结束分页。Offset: {offset}, Params: {params}"
+                                        f"({api_name}) 连续 {consecutive_empty_pages} 次分页返回空数据，提前结束分页。Offset: {offset}, Params: {self._redact_payload(params)}"
                                     )
                                     has_more = False  # 强制结束
 
@@ -713,7 +724,7 @@ class TushareAPI:
         if combined_data.empty:
             return pd.DataFrame()
         self.logger.debug(
-            f"API {api_name} (参数: {params}) 通过分页共获取 {len(combined_data)} 条记录。"
+            f"API {api_name} (参数: {self._redact_payload(params)}) 通过分页共获取 {len(combined_data)} 条记录。"
         )
         return combined_data
 
@@ -763,7 +774,7 @@ class TushareAPI:
         """
         self.logger.warning(
             f"Tushare API ({api_name}) 触发50101错误，开始智能时间拆分处理。"
-            f"原始参数: {params}"
+            f"原始参数: {self._redact_payload(params)}"
         )
 
         # 1. 检查参数类型，根据不同API采用不同策略
@@ -778,7 +789,7 @@ class TushareAPI:
         else:
             # 其他API的原有时间拆分逻辑
             if 'start_date' not in params or 'end_date' not in params:
-                error_msg = f"50101错误但无法拆分：缺少时间范围参数 (start_date/end_date)。参数: {params}"
+                error_msg = f"50101错误但无法拆分：缺少时间范围参数 (start_date/end_date)。参数: {self._redact_payload(params)}"
                 self.logger.error(error_msg)
                 raise ValueError(error_msg)
 

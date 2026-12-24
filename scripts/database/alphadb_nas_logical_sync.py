@@ -21,6 +21,11 @@ AlphaDB 本机 -> NAS 逻辑复制与补同步脚本
 from __future__ import annotations
 
 import argparse
+import base64
+import ipaddress
+import re
+import subprocess
+import tempfile
 import difflib
 import json
 import logging
@@ -33,10 +38,10 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 import psycopg2
 from psycopg2 import sql
@@ -71,7 +76,7 @@ class SyncState:
     subscription_name: str = DEFAULT_SUBSCRIPTION
     slot_name: str = DEFAULT_SLOT
     replication_user: str = DEFAULT_REPLICATION_USER
-    replication_password: str = ""
+    replication_password: str = field(default="", repr=False)
     publisher_host: str = ""
 
 
@@ -83,19 +88,51 @@ def setup_logging(verbose: bool) -> None:
     )
 
 
+def _dpapi(data: bytes, *, decrypt: bool = False) -> bytes:
+    """Keep credentials off argv. Do not fall back to plaintext on DPAPI errors."""
+    if os.name != "nt":
+        raise RuntimeError("此状态文件需要原 Windows 用户解密")
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    operation = "Unprotect" if decrypt else "Protect"
+    script = (
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security;"
+        "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());"
+        f"$r=[Security.Cryptography.ProtectedData]::{operation}("
+        "$b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);"
+        "[Console]::Write([Convert]::ToBase64String($r))"
+    )
+    result = subprocess.run(
+        [str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+        input=base64.b64encode(data), capture_output=True, timeout=30,
+    )
+    if result.returncode or not result.stdout:
+        raise RuntimeError("Windows 用户凭据保护失败")
+    return base64.b64decode(result.stdout, validate=True)
+
+
 def load_state() -> SyncState | None:
     if not STATE_FILE.exists():
         return None
     data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    if "replication_password_dpapi" in data:
+        blob = base64.b64decode(data.pop("replication_password_dpapi"), validate=True)
+        data["replication_password"] = _dpapi(blob, decrypt=True).decode("utf-8")
     return SyncState(**data)
 
 
 def save_state(state: SyncState) -> None:
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(
-        json.dumps(asdict(state), indent=2, ensure_ascii=True),
-        encoding="utf-8",
-    )
+    data = asdict(state)
+    if os.name == "nt":
+        blob = _dpapi(data.pop("replication_password").encode("utf-8"))
+        data["replication_password_dpapi"] = base64.b64encode(blob).decode("ascii")
+    fd, name = tempfile.mkstemp(dir=STATE_FILE.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2)
+        os.replace(name, STATE_FILE)
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def build_state(args: argparse.Namespace) -> SyncState:
@@ -114,7 +151,15 @@ def build_state(args: argparse.Namespace) -> SyncState:
     if getattr(args, "publisher_host", None):
         state.publisher_host = args.publisher_host
 
-    save_state(state)
+    for name in (state.replication_user, state.publication_name, state.subscription_name):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", name):
+            raise ValueError("复制对象名称无效")
+    if not re.fullmatch(r"[a-z0-9_]{1,63}", state.slot_name):
+        raise ValueError("复制槽名称无效")
+    if state.publisher_host and not re.fullmatch(r"[a-zA-Z0-9_.:-]+", state.publisher_host):
+        raise ValueError("发布端主机名无效")
+    if getattr(args, "handler", None) in (bootstrap, sync_now) and not args.dry_run:
+        save_state(state)
     return state
 
 
@@ -135,20 +180,20 @@ def nas_database_url() -> str:
 def parsed_url(url: str):
     parsed = urlparse(url)
     if parsed.scheme not in {"postgresql", "postgres"}:
-        raise ValueError(f"不支持的 PostgreSQL URL: {url}")
+        raise ValueError("不支持的 PostgreSQL URL")
     if not parsed.path or parsed.path == "/":
-        raise ValueError(f"URL 未包含数据库名: {url}")
+        raise ValueError("URL 未包含数据库名")
     return parsed
 
 
 def database_name_from_url(url: str) -> str:
-    return parsed_url(url).path.lstrip("/")
+    return unquote(parsed_url(url).path.lstrip("/"))
 
 
 def host_from_url(url: str) -> str:
     parsed = parsed_url(url)
     if not parsed.hostname:
-        raise ValueError(f"URL 未包含主机名: {url}")
+        raise ValueError("URL 未包含主机名")
     return parsed.hostname
 
 
@@ -243,8 +288,7 @@ def exec_sql(
     label: str | None = None,
 ) -> None:
     if dry_run:
-        rendered = statement if isinstance(statement, str) else statement.as_string(conn)
-        LOGGER.info("[DRY-RUN] %s%s", f"{label}: " if label else "", rendered)
+        LOGGER.info("[DRY-RUN] %s", label or "SQL")
         return
 
     with conn.cursor() as cur:
@@ -380,7 +424,16 @@ def local_replication_hba_lines(
     database_name: str,
     replication_user: str,
 ) -> list[str]:
-    cidr = f"{nas_host}/32"
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]{1,63}", v) for v in (database_name, replication_user)):
+        raise ValueError("HBA 数据库或用户名称无效")
+    try:
+        address = ipaddress.ip_address(nas_host)
+    except ValueError:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,251}[A-Za-z0-9]", nas_host):
+            raise ValueError("无效的 NAS 主机") from None
+        cidr = nas_host
+    else:
+        cidr = f"{address}/{address.max_prefixlen}"
     return [
         f"host    replication     {replication_user:<20} {cidr:<22} scram-sha-256",
         f"host    {database_name:<15} {replication_user:<20} {cidr:<22} scram-sha-256",
@@ -416,8 +469,7 @@ def ensure_local_server_config(local_conn, *, dry_run: bool) -> bool:
             max(int(current["max_wal_senders"]["setting"]), MIN_MAX_WAL_SENDERS)
         ),
     }
-    if current["listen_addresses"]["setting"] != "*":
-        desired["listen_addresses"] = "*"
+    # Network exposure belongs to the operator. Never widen the listener to '*'.
 
     for key, value in desired.items():
         if current[key]["setting"] == value:
@@ -441,7 +493,7 @@ def ensure_local_server_config(local_conn, *, dry_run: bool) -> bool:
 
     if restart_required and not dry_run:
         fetchval(local_conn, "SELECT pg_reload_conf()")
-        LOGGER.warning("已写入 postgresql.auto.conf。wal_level / listen_addresses 变更需要重启 PostgreSQL。")
+        LOGGER.warning("已写入 postgresql.auto.conf。wal_level / replication limits 变更需要重启 PostgreSQL。")
 
     return restart_required
 
@@ -939,7 +991,7 @@ def print_status(
     nas_port = port_from_url(nas_url)
 
     print("== Local ==")
-    print(f"database_url: {local_url}")
+    print(f"local_server: {host_from_url(local_url)}:{port_from_url(local_url)}")
     print(f"wal_level: {fetchval(local_conn, 'SHOW wal_level')}")
     print(f"max_replication_slots: {fetchval(local_conn, 'SHOW max_replication_slots')}")
     print(f"max_wal_senders: {fetchval(local_conn, 'SHOW max_wal_senders')}")
@@ -949,7 +1001,7 @@ def print_status(
 
     print()
     print("== NAS ==")
-    print(f"nas_url: {nas_url}")
+    print(f"nas_server: {nas_host}:{nas_port}")
     print(f"reachable_from_local: {can_reach(nas_host, nas_port)}")
     try:
         print(f"publisher_host_effective: {resolve_publisher_host(state, nas_host, nas_port)}")
@@ -987,7 +1039,11 @@ def print_status(
 
     print()
     print("== Managed State ==")
-    print(json.dumps(asdict(state), indent=2, ensure_ascii=True))
+    print(json.dumps({
+        "publication_name": state.publication_name,
+        "subscription_name": state.subscription_name,
+        "slot_name": state.slot_name,
+    }, indent=2))
 
 
 def bootstrap(args: argparse.Namespace) -> int:
@@ -1184,10 +1240,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="一次性配置本地 publisher + NAS subscriber",
     )
     bootstrap_parser.add_argument("--dry-run", action="store_true", help="仅打印将执行的动作")
-    bootstrap_parser.add_argument("--publication-name", default=DEFAULT_PUBLICATION)
-    bootstrap_parser.add_argument("--subscription-name", default=DEFAULT_SUBSCRIPTION)
-    bootstrap_parser.add_argument("--slot-name", default=DEFAULT_SLOT)
-    bootstrap_parser.add_argument("--replication-user", default=DEFAULT_REPLICATION_USER)
+    bootstrap_parser.add_argument("--publication-name")
+    bootstrap_parser.add_argument("--subscription-name")
+    bootstrap_parser.add_argument("--slot-name")
+    bootstrap_parser.add_argument("--replication-user")
     bootstrap_parser.add_argument(
         "--publisher-host",
         default="",
@@ -1211,10 +1267,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="补齐两次同步期间的 DML 变更",
     )
     sync_parser.add_argument("--dry-run", action="store_true", help="仅打印将执行的动作")
-    sync_parser.add_argument("--publication-name", default=DEFAULT_PUBLICATION)
-    sync_parser.add_argument("--subscription-name", default=DEFAULT_SUBSCRIPTION)
-    sync_parser.add_argument("--slot-name", default=DEFAULT_SLOT)
-    sync_parser.add_argument("--replication-user", default=DEFAULT_REPLICATION_USER)
+    sync_parser.add_argument("--publication-name")
+    sync_parser.add_argument("--subscription-name")
+    sync_parser.add_argument("--slot-name")
+    sync_parser.add_argument("--replication-user")
     sync_parser.add_argument(
         "--publisher-host",
         default="",
@@ -1253,10 +1309,10 @@ def build_parser() -> argparse.ArgumentParser:
         "status",
         help="查看逻辑同步当前状态",
     )
-    status_parser.add_argument("--publication-name", default=DEFAULT_PUBLICATION)
-    status_parser.add_argument("--subscription-name", default=DEFAULT_SUBSCRIPTION)
-    status_parser.add_argument("--slot-name", default=DEFAULT_SLOT)
-    status_parser.add_argument("--replication-user", default=DEFAULT_REPLICATION_USER)
+    status_parser.add_argument("--publication-name")
+    status_parser.add_argument("--subscription-name")
+    status_parser.add_argument("--slot-name")
+    status_parser.add_argument("--replication-user")
     status_parser.add_argument(
         "--publisher-host",
         default="",
@@ -1284,7 +1340,7 @@ def main() -> int:
         LOGGER.warning("收到中断信号，退出")
         return 130
     except Exception as exc:
-        LOGGER.error("执行失败: %s", exc, exc_info=args.verbose)
+        LOGGER.error("执行失败: %s", type(exc).__name__)
         return 1
 
 

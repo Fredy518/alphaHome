@@ -7,7 +7,6 @@ from ..config_manager import (
     get_task_config,
     get_tinysoft_config,
     get_tushare_token,
-    redact_url,
     reload_config as _reload_config,
 )
 from .base_task import BaseTask
@@ -66,19 +65,18 @@ class UnifiedTaskFactory:
             return  # 或者直接返回，保持未初始化状态
 
         # 只有在获得有效 db_url 后才继续
-        safe_db_url = redact_url(db_url)
-        logger.info(f"尝试使用数据库 URL 初始化 UnifiedTaskFactory: {safe_db_url}")
+        logger.info("开始初始化 UnifiedTaskFactory")
         try:
             cls._db_manager = cls._create_db_manager(db_url)
             await cls._db_manager.connect()
             cls._initialized = True
-            logger.info(f"UnifiedTaskFactory 初始化成功: db_url={safe_db_url}")
+            logger.info("UnifiedTaskFactory 初始化成功")
         except Exception as e:
-            logger.exception(f"使用 URL {safe_db_url} 连接数据库失败")
+            logger.error("数据库连接初始化失败")
             cls._db_manager = None
             cls._initialized = False
             # 向上抛出异常，让 controller 知道初始化失败
-            raise ConnectionError(f"连接数据库失败: {e}") from e
+            raise ConnectionError(f"连接数据库失败 ({type(e).__name__})") from None
 
     @classmethod
     async def reload_config(cls):
@@ -94,7 +92,7 @@ class UnifiedTaskFactory:
                     logger.info("现有数据库连接已关闭。")
                 except Exception as close_err:
                     logger.error(
-                        f"关闭现有数据库连接时出错: {close_err}，继续尝试重新加载..."
+                        f"关闭现有数据库连接时出错: {type(close_err).__name__}，继续尝试重新加载..."
                     )
                 finally:
                     cls._db_manager = None  # 无论关闭是否成功，都置为 None
@@ -112,7 +110,7 @@ class UnifiedTaskFactory:
                 cls._db_manager = None
                 raise ValueError("新配置中缺少数据库 URL")
 
-            logger.info(f"加载到新的数据库 URL: {redact_url(new_db_url)}")
+            logger.info("已加载新的数据库配置")
 
             # 3. 使用新 URL 重新初始化 DBManager
             logger.info("正在使用新 URL 创建新的 DBManager 实例...")
@@ -127,12 +125,12 @@ class UnifiedTaskFactory:
             logger.info("UnifiedTaskFactory 配置重新加载完成。")
 
         except Exception as e:
-            logger.exception(
+            logger.error(
                 "重新加载 UnifiedTaskFactory 配置时发生错误。UnifiedTaskFactory 可能处于不稳定状态。"
             )
             cls._initialized = False  # 标记为未初始化以表示错误状态
             cls._db_manager = None  # 确保 db_manager 也被清理
-            raise  # 重新抛出异常，让 controller 处理
+            raise ConnectionError(f"重载配置失败 ({type(e).__name__})") from None
 
     @classmethod
     async def shutdown(cls):
@@ -269,7 +267,7 @@ class UnifiedTaskFactory:
             # 合并传入的配置和文件中的配置
             constructor_kwargs["task_config"] = {**task_config, **constructor_kwargs["task_config"]}
 
-        logger.debug(f"Creating instance of '{task_name}' with kwargs: {constructor_kwargs}")
+        logger.debug("Creating task %s", task_name)
         
         # 创建新实例
         task_instance = task_class(**constructor_kwargs)

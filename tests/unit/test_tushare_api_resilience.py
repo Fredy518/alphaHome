@@ -43,7 +43,8 @@ class _FakeClientSession:
     async def __aexit__(self, exc_type, exc, tb):
         return False
 
-    def post(self, url, json):
+    def post(self, url, json, *, allow_redirects):
+        assert url == "https://api.tushare.pro" and not allow_redirects
         def _enter():
             self.post_calls += 1
             if self.post_calls <= self._fail_times:
@@ -64,7 +65,8 @@ class _FakeStatusClientSession:
     async def __aexit__(self, exc_type, exc, tb):
         return False
 
-    def post(self, url, json):
+    def post(self, url, json, *, allow_redirects):
+        assert url == "https://api.tushare.pro" and not allow_redirects
         def _enter():
             self.post_calls += 1
             return self._responses.pop(0)

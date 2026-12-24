@@ -240,7 +240,8 @@ async def test_opi_reuses_aiohttp_session(monkeypatch):
             self.post_calls = []
             sessions.append(self)
 
-        def post(self, url, *, headers=None, json=None, timeout=None):
+        def post(self, url, *, headers=None, json=None, timeout=None, allow_redirects=True):
+            assert not allow_redirects
             self.post_calls.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
             return _FakeResponse()
 

@@ -13,7 +13,6 @@ from typing import Callable, Dict, Optional, Any
 import appdirs
 
 from ...common.logging_utils import get_logger
-from ...common.config_manager import redact_url
 from ...common.task_system import UnifiedTaskFactory
 from ...common.db_manager import create_async_manager
 
@@ -123,10 +122,10 @@ async def handle_save_settings(settings_from_gui: Dict):
         if _send_response_callback:
             _send_response_callback("ERROR", f"保存配置文件失败: {e}")
     except Exception as e:
-        logger.exception("调用 TaskFactory.reload_config() 时出错")
+        logger.error("重载任务配置失败 (%s)", type(e).__name__)
         if _send_response_callback:
             _send_response_callback(
-                "ERROR", f"重载任务配置失败: {e}. 请重启应用使设置完全生效。"
+                "ERROR", "重载任务配置失败。请检查配置并重启应用。"
             )
 
 
@@ -145,7 +144,7 @@ async def test_database_connection(db_url: str) -> Dict[str, Any]:
 
     temp_manager = None
     try:
-        logger.info(f"正在尝试使用URL连接到数据库: {redact_url(db_url)}...")
+        logger.info("正在测试数据库连接")
         temp_manager = create_async_manager(db_url)
         
         # test_connection 返回布尔值，需要检查其结果
@@ -161,9 +160,11 @@ async def test_database_connection(db_url: str) -> Dict[str, Any]:
             
     except Exception as e:
         # 这个except块主要捕获 create_async_manager 或其他意外错误
-        logger.error(f"数据库连接测试过程中发生意外错误: {e}", exc_info=True)
-        return {"status": "error", "message": f"数据库连接失败: {e}"}
+        logger.error("数据库连接测试失败 (%s)", type(e).__name__)
+        return {"status": "error", "message": "数据库连接失败，请检查连接参数和网络。"}
     finally:
         if temp_manager:
-            await temp_manager.close()
-            logger.info("临时数据库管理器连接已关闭。") 
+            try:
+                await temp_manager.close()
+            except Exception as exc:
+                logger.warning("关闭临时连接失败 (%s)", type(exc).__name__)

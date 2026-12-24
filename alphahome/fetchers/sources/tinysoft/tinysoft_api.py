@@ -15,6 +15,7 @@ import asyncio
 import logging
 import re
 import time
+from datetime import datetime
 from functools import partial
 from typing import Any, Iterable, List, Optional
 
@@ -127,8 +128,7 @@ class TinySoftAPI:
                 )
 
             self.logger.debug(
-                "使用账号初始化 pyTSL.Client: user=%s host=%s port=%s",
-                self.user,
+                "使用账号初始化 pyTSL.Client: host=%s port=%s",
                 self.host,
                 self.port,
             )
@@ -136,7 +136,7 @@ class TinySoftAPI:
         except TinySoftAuthError:
             raise
         except Exception as e:
-            raise TinySoftAPIError(f"初始化 pyTSL.Client 失败: {e}") from e
+            raise TinySoftAPIError(f"初始化 pyTSL.Client 失败 ({type(e).__name__})") from None
 
     async def _safe_last_error(self, client) -> Any:
         try:
@@ -157,12 +157,33 @@ class TinySoftAPI:
         raw = str(field or "").strip()
         if not raw:
             return None
-        lowered = raw.lower()
-        if raw.startswith("[") or " as " in lowered:
-            return raw
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_.]*\s*\(", raw):
-            return raw
+        # Field names are data. Parenthesized units in vendor labels such as
+        # 占净值比例(%) are not callable expressions.
+        if raw.startswith('["') and raw.endswith('"]'):
+            raw = raw[2:-2]
+        if (not re.fullmatch(r"[\w.%（）() /+、，,:：-]{1,128}", raw)
+                or re.search(r"\s+as\s+", raw, re.IGNORECASE)
+                or re.match(r"[a-zA-Z_][\w.]*\s*\(", raw)):
+            raise ValueError("Unsupported Tinysoft field")
         return f'["{raw}"]'
+
+    @staticmethod
+    def _where_part(clause: Optional[str]) -> str:
+        """Only the date comparisons used by registered infotable tasks."""
+        if clause is None or clause == "":
+            return ""
+        parts = re.split(r"\s+(and|or)\s+", clause.strip(), flags=re.IGNORECASE)
+        if len(parts) not in (1, 3):
+            raise ValueError("Unsupported Tinysoft date filter")
+        for condition in parts[::2]:
+            match = re.fullmatch(
+                r'\["(?:公布日|截止日|实际截止日|停牌开始日|变动日|解禁日)"\]\s*(?:>=|<=|=)\s*([0-9]{8})',
+                condition,
+            )
+            if not match:
+                raise ValueError("Unsupported Tinysoft date comparison")
+            datetime.strptime(match[1], "%Y%m%d")
+        return " where " + clause.strip()
 
     @classmethod
     def _format_infotable_select_fields(cls, fields: Optional[Iterable[Any]]) -> str:
@@ -179,7 +200,9 @@ class TinySoftAPI:
         text = str(value).strip()
         if not text:
             raise ValueError("Tinysoft stock code cannot be empty")
-        return "'" + text.replace("'", "''") + "'"
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", text):
+            raise ValueError("Unsupported Tinysoft stock code")
+        return "'" + text + "'"
 
     @classmethod
     def _format_stock_selector(cls, stocks: Iterable[Any]) -> str:
@@ -210,8 +233,6 @@ class TinySoftAPI:
     def _cycle_to_tsl_expr(cycle: str) -> str:
         raw = str(cycle or "").strip()
         lowered = raw.lower()
-        if lowered.startswith("cy_") and lowered.endswith(")"):
-            return raw
         mapping = {
             "1m": "cy_1m()",
             "1min": "cy_1m()",
@@ -246,6 +267,8 @@ class TinySoftAPI:
             "monthly": "cy_month()",
             "月线": "cy_month()",
         }
+        if lowered in mapping.values():
+            return lowered
         if lowered in mapping:
             return mapping[lowered]
         raise ValueError(f"Unsupported Tinysoft cycle: {cycle}")
@@ -257,9 +280,9 @@ class TinySoftAPI:
             raise ValueError("Tinysoft market field cannot be empty")
         if raw.lower() == "date":
             return 'datetimetostr(["date"]) as "date"'
-        if raw.startswith("[") or " as " in raw.lower() or "(" in raw:
+        if raw == 'datetimetostr(["date"]) as "date"':
             return raw
-        return f'["{raw}"]'
+        return TinySoftAPI._format_infotable_select_field(raw)
 
     @classmethod
     def _build_markettable_panel_tsl(
@@ -303,12 +326,11 @@ class TinySoftAPI:
                     self.logger.debug("Tinysoft 登录成功")
                     return
 
-                last_error = await self._safe_last_error(client)
-                raise TinySoftAuthError(f"Tinysoft 登录失败: {last_error}")
+                raise TinySoftAuthError("Tinysoft 登录失败")
             except TinySoftAuthError:
                 raise
             except Exception as e:
-                raise TinySoftAuthError(f"Tinysoft 登录异常: {e}") from e
+                raise TinySoftAuthError(f"Tinysoft 登录异常 ({type(e).__name__})") from None
 
     async def logout(self) -> None:
         if self._client is None:
@@ -406,21 +428,20 @@ class TinySoftAPI:
                     if isinstance(df, pd.DataFrame):
                         return df
                 except Exception as e:
-                    raise TinySoftAPIError(f"转换 Tinysoft 结果为 DataFrame 失败: {e}") from e
+                    raise TinySoftAPIError(f"转换 Tinysoft 结果为 DataFrame 失败 ({type(e).__name__})") from None
 
                 return pd.DataFrame(columns=normalized_fields or [])
 
             if attempt == 1 and self._is_login_error(error_code, message):
                 self.logger.warning(
-                    "Tinysoft query 鉴权失败，尝试强制重登后重试: code=%s, message=%s",
+                    "Tinysoft query 鉴权失败，尝试强制重登后重试: code=%s",
                     error_code,
-                    message,
                 )
                 await self.login(force=True)
                 continue
 
             raise TinySoftAPIError(
-                f"Tinysoft query 失败: code={error_code}, message={message}, stock={stock}, cycle={cycle}"
+                f"Tinysoft query 失败: code={error_code}, stock={stock}, cycle={cycle}"
             )
 
         raise TinySoftAPIError("Tinysoft query 未返回有效结果")
@@ -479,14 +500,9 @@ class TinySoftAPI:
             error_code = int(result.error())
         except Exception:
             error_code = -999
-        try:
-            message = str(result.message())
-        except Exception:
-            message = "unknown error"
-
         if error_code != 0:
             raise TinySoftAPIError(
-                f"Tinysoft 调用失败: code={error_code}, message={message}"
+                f"Tinysoft 调用失败: code={error_code}"
             )
 
         if as_dataframe:
@@ -494,12 +510,12 @@ class TinySoftAPI:
                 df = result.dataframe()
                 return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
             except Exception as e:
-                raise TinySoftAPIError(f"转换结果为 DataFrame 失败: {e}") from e
+                raise TinySoftAPIError(f"转换结果为 DataFrame 失败 ({type(e).__name__})") from None
         else:
             try:
                 return result.value()
             except Exception as e:
-                raise TinySoftAPIError(f"获取结果 value 失败: {e}") from e
+                raise TinySoftAPIError(f"获取结果 value 失败 ({type(e).__name__})") from None
 
     async def _to_thread_with_timeout(
         self,
@@ -669,7 +685,7 @@ class TinySoftAPI:
 
         stock_selector = self._format_stock_selector(stocks)
         select_part = self._format_infotable_select_fields(fields)
-        where_part = f" where {where_clause}" if where_clause else ""
+        where_part = self._where_part(where_clause)
         tsl_code = (
             f"return select {select_part} from infotable {int(table_id)} of {stock_selector}"
             f"{where_part} end;"
@@ -705,7 +721,7 @@ class TinySoftAPI:
             raise asyncio.CancelledError("Tinysoft call_dataframe_table 被取消")
 
         select_part = self._format_infotable_select_fields(fields)
-        where_part = f" where {where_clause}" if where_clause else ""
+        where_part = self._where_part(where_clause)
         tsl_code = f"return select {select_part} from infotable {int(table_id)}{where_part} end;"
         self.logger.debug(
             "call_dataframe_table: func=%s, table_id=%s, fields=%s, where=%s",

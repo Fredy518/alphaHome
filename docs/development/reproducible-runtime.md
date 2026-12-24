@@ -16,6 +16,8 @@ uv lock --check --offline
 
 可选组：`akshare` / `tinysoft` 是供应商适配，`research` 是 notebook/研究工具。已移除可选组 `backtest`。Zipline 依赖的 PyTables 暂无 GHSA-3r7g-mq96-7hhc 修复版。旧环境需重建，禁止用含漏洞的 PyTables 打开不可信 HDF5 文件。Pandas 保持 2.x 主版本契约；锁更新必须重跑测试，不自动跟随包索引更新。
 
+主项目已移除 Pillow 和 Matplotlib，详见[第二阶段安全修复与验证](security-phase2.md)。绘图模板和归档绘图脚本需要单独的研究环境。升级时应核对实际解释器，单独更新锁文件不会卸载环境中已有的包。
+
 NumPy 暂限定 `<2.4`，本次锁定 2.2.6：初次清洁解析得到 2.5.3，Pandas 2.x 日期运算出现大量 generic timedelta 弃用警告。这里冻结已验证的兼容组合，后续升级应单独验证日期语义，不在本轮改动 P/G 或 PIT 的数学公式。
 
 数据库测试只有显式 `ALPHAHOME_TEST_DATABASE_URL` 才能连接，必须为 literal loopback、非 5432 端口、`alphahome_test_` 前缀数据库；普通本地配置不能作为测试目标。无测试 DSN 时 `requires_db` 跳过。API 测试另需 `ALPHAHOME_TEST_ALLOW_API=1`，日常验证保持未设置。隔离事务验收使用新建的专用 PG 实例，不把生产库或只读副本当作测试库。

@@ -50,13 +50,12 @@ class PITFinancialIndicatorsManager(PITTableManager):
 
     def _remove_forecast_indicator_rows(self) -> int:
         """标准财务指标表不承载 forecast，清理历史遗留行。"""
-        source_list = "', '".join(self.FORECAST_INDICATOR_SOURCES)
         sql = f"""
         DELETE FROM {PITConfig.PIT_SCHEMA}.{self.table_name}
-        WHERE data_source IN ('{source_list}')
+        WHERE data_source = ANY(%s)
         """
         try:
-            removed = self.context.db_manager.execute_sync(sql)
+            removed = self.context.db_manager.execute_sync(sql, (list(self.FORECAST_INDICATOR_SOURCES),))
             removed_count = int(removed or 0)
             if removed_count:
                 self.logger.info(f"已清理标准财务指标中的 forecast 遗留记录: {removed_count} 条")

@@ -34,7 +34,7 @@ def update_storage_settings_display(widgets: Dict[str, tk.Widget], settings: Dic
         _update_status(widgets, "设置已成功加载。")
 
     except Exception as e:
-        messagebox.showerror("UI 更新错误", f"更新设置界面时发生意外错误: {e}")
+        messagebox.showerror("UI 更新错误", "无法更新存储设置，请检查配置。")
         _update_status(widgets, f"UI 更新错误: {e}")
 
 def get_settings_from_ui(widgets: Dict[str, tk.Widget]) -> Dict[str, Any]:
@@ -48,21 +48,28 @@ def get_settings_from_ui(widgets: Dict[str, tk.Widget]) -> Dict[str, Any]:
         "db_password": widgets["db_password"].get()
     }
     
-    # 构建URL
     db_url = ""
-    # Only build URL if all user/host/db fields are filled
-    if all(db_values[k] for k in ["db_host", "db_name", "db_user"]): 
-        db_url = urllib.parse.urlunparse(
-            (
-                "postgresql",
-                f"{db_values['db_user']}:{db_values['db_password']}@{db_values['db_host']}:{db_values['db_port'] or '5432'}",
-                f"/{db_values['db_name']}",
-                "", "", ""
-            )
+    if all(db_values[k] for k in ["db_host", "db_name", "db_user"]):
+        host = db_values["db_host"].strip()
+        port = db_values["db_port"] or "5432"
+        if ":" in host:
+            from ipaddress import IPv6Address
+
+            host = f"[{IPv6Address(host.removeprefix('[').removesuffix(']'))}]"
+        if (not host or (":" not in host and any(ch in host for ch in "[]"))
+                or any(ch in host for ch in "/?#@%\\") or any(ch.isspace() for ch in host)
+                or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535):
+            raise ValueError("请检查数据库主机及端口")
+        user, password, database = (
+            urllib.parse.quote(db_values[key], safe="")
+            for key in ("db_user", "db_password", "db_name")
         )
-    
+        db_url = urllib.parse.urlunsplit(
+            ("postgresql", f"{user}:{password}@{host}:{port}", f"/{database}", "", "")
+        )
+
     # 收集Tushare Token
-    tushare_token = widgets.get("tushare_token", tk.Entry()).get()
+    tushare_token = widgets["tushare_token"].get() if "tushare_token" in widgets else ""
 
     # 返回符合 config.json 完整结构的字典
     return {
@@ -73,7 +80,11 @@ def get_settings_from_ui(widgets: Dict[str, tk.Widget]) -> Dict[str, Any]:
 async def handle_test_db_connection(widgets: Dict[str, tk.Widget]):
     """处理测试数据库连接按钮点击事件。"""
     # 从UI收集数据库信息 to build a temporary URL for testing
-    settings = get_settings_from_ui(widgets)
+    try:
+        settings = get_settings_from_ui(widgets)
+    except ValueError:
+        messagebox.showwarning("连接配置错误", "请检查数据库主机及端口。")
+        return
     db_url = settings.get("database", {}).get("url")
 
     info_label = widgets.get("settings_info_label")
@@ -106,11 +117,11 @@ def _populate_db_fields_from_url(widgets: Dict[str, tk.Widget], db_url: str):
         parsed_url = urllib.parse.urlparse(db_url)
         widgets["db_host"].insert(0, parsed_url.hostname or "")
         widgets["db_port"].insert(0, str(parsed_url.port or ""))
-        widgets["db_user"].insert(0, parsed_url.username or "")
-        widgets["db_password"].insert(0, parsed_url.password or "")
-        widgets["db_name"].insert(0, parsed_url.path.lstrip("/") or "")
-    except Exception as e:
-        messagebox.showwarning("URL解析错误", f"无法解析数据库URL: {db_url}\n{e}")
+        widgets["db_user"].insert(0, urllib.parse.unquote(parsed_url.username or ""))
+        widgets["db_password"].insert(0, urllib.parse.unquote(parsed_url.password or ""))
+        widgets["db_name"].insert(0, urllib.parse.unquote(parsed_url.path.lstrip("/") or ""))
+    except (ValueError, UnicodeError):
+        messagebox.showwarning("URL解析错误", "无法解析数据库连接配置，请检查主机和端口。")
 
 def _update_status(widgets: Dict[str, tk.Widget], message: str):
     """更新状态栏或信息标签。"""

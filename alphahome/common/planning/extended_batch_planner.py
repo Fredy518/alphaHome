@@ -459,48 +459,36 @@ class StockListSource:
         Returns:
             Callable: 数据源函数
         """
+        allowed = {"ts_code", "list_status", "market", "exchange"}
+        criteria = dict(filters or {})
+        if not criteria.keys() <= allowed:
+            raise ValueError("Unsupported stock list filter")
+
         async def stock_list_source() -> List[Dict[str, Any]]:
-            """获取股票列表"""
-            stocks = []
-
-            # 尝试从数据库获取
-            if db_manager:
-                try:
-                    query = "SELECT ts_code, list_status, market, exchange FROM stock_basic"
-                    if filters:
-                        conditions = []
-                        for key, value in filters.items():
-                            conditions.append(f"{key} = '{value}'")
-                        if conditions:
-                            query += " WHERE " + " AND ".join(conditions)
-
-                    result = await db_manager.fetch_all(query)
-                    stocks = [dict(row) for row in result]
-                except Exception as e:
-                    logging.warning(f"Failed to fetch from database: {e}")
-
-            # 尝试从API获取
-            if not stocks and api_instance:
-                try:
-                    df = await api_instance.query(
-                        api_name="stock_basic",
-                        fields=["ts_code", "list_status", "market", "exchange"],
-                        params=filters or {}
+            """Read a real stock universe. Never substitute sample securities."""
+            if db_manager is not None:
+                query = "SELECT ts_code, list_status, market, exchange FROM tushare.stock_basic"
+                if criteria:
+                    query += " WHERE " + " AND ".join(
+                        f"{key} = ${index}" for index, key in enumerate(criteria, 1)
                     )
-                    if df is not None and not df.empty:
-                        stocks = df.to_dict('records')
-                except Exception as e:
-                    logging.warning(f"Failed to fetch from API: {e}")
-
-            # 兜底数据
-            if not stocks:
-                stocks = [
-                    {"ts_code": "000001.SZ", "list_status": "L", "market": "主板", "exchange": "SZSE"},
-                    {"ts_code": "600519.SH", "list_status": "L", "market": "主板", "exchange": "SSE"},
-                    {"ts_code": "300750.SZ", "list_status": "L", "market": "创业板", "exchange": "SZSE"},
-                ]
-
-            return stocks
+                try:
+                    rows = await db_manager.fetch(query, *criteria.values())
+                    if rows or api_instance is None:
+                        return [dict(row) for row in rows]
+                except Exception as exc:
+                    if api_instance is None:
+                        raise RuntimeError("Stock universe database query failed") from None
+                    logging.warning("Stock universe database unavailable (%s)", type(exc).__name__)
+            if api_instance is None:
+                raise RuntimeError("Stock universe requires a database or API")
+            frame = await api_instance.query(
+                api_name="stock_basic", fields=["ts_code", "list_status", "market", "exchange"],
+                **criteria,
+            )
+            if frame is None:
+                raise RuntimeError("Stock universe API returned no response")
+            return frame.to_dict("records")
 
         return stock_list_source
 

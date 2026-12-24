@@ -378,9 +378,11 @@ class MainWindow(WindowEventsMixin, WindowDpiMixin, WindowLayoutMixin, tk.Tk):
         
         ## 从UI获取存储设置数据并发送到后端保存。
         """
-        settings_data = storage_settings_handler.get_settings_from_ui(
-            self.ui_elements
-        )
+        try:
+            settings_data = storage_settings_handler.get_settings_from_ui(self.ui_elements)
+        except ValueError:
+            messagebox.showwarning("连接配置错误", "请检查数据库主机及端口。")
+            return
         await controller.handle_request("SAVE_STORAGE_SETTINGS", settings_data)
 
     async def run_selected_tasks(self):

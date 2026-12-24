@@ -26,6 +26,8 @@ EVIDENCE = (
 
 def attribution_sql(alias, default_basis):
     """Return value and lineage expressions for a fixed internal SQL alias."""
+    if default_basis not in ('default', 'public_event_update_hash_v2'):
+        raise ValueError('unexpected income selection basis')
     if alias not in ('ranked', 'source'):
         raise ValueError('unexpected income relation')
     amounts, labels = [], []

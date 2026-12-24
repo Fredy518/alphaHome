@@ -10,7 +10,7 @@ import appdirs
 
 logger = logging.getLogger("config_manager")
 
-SENSITIVE_KEYWORDS = ("password", "token", "secret", "session_password", "api_key")
+SENSITIVE_KEYWORDS = ("password", "token", "secret", "session_password", "api_key", "session_key", "authorization", "cookie")
 
 
 def redact_url(url: Optional[str]) -> str:
@@ -42,7 +42,7 @@ def redact_sensitive_config(value: Any) -> Any:
             else:
                 redacted[key] = redact_sensitive_config(item)
         return redacted
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [redact_sensitive_config(item) for item in value]
     if isinstance(value, str) and "://" in value:
         return redact_url(value)

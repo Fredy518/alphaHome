@@ -312,6 +312,8 @@ class PITTableManager(ABC):
         - 基础索引： (ts_code), (ts_code,end_date), (ann_date 或 obs_date)
         所有数值列使用 numeric(20,4)，字符串列 varchar，日期列 date。
         """
+        if schema != PITConfig.PIT_SCHEMA or table != self.table_name:
+            raise ValueError("DDL 仅允许当前管理器登记的 PIT 表")
         cfg = self.table_config
         key_fields = list(cfg.get('key_fields', []))
         data_fields = list(cfg.get('data_fields', []))

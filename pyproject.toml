@@ -24,11 +24,9 @@ dependencies = [
     "async-tkinter-loop>=0.10.4",
     "asyncpg>=0.30.0",
     # Security floors for both uv and wheel installs.
-    "pillow>=13.0.0",
     "soupsieve>=4.0",
     "beautifulsoup4>=4.9.1",
     "psycopg2-binary>=2.9.9",
-    "matplotlib>=3.9.0",
     "numpy>=1.26.0,<2.4",
     "openpyxl>=3.1.0",
     "xlrd>=2.0.1",
@@ -98,6 +96,8 @@ constraint-dependencies = [
     "mako>=1.4.2",
     "msgpack>=1.2.3",
     "multidict>=6.9.1",
+    # GHSA-rr9w-vmjp-9cg9. Do not reintroduce affected Pillow through plotting extras.
+    "pillow>13.0.0",
     "tornado>=6.6.1",
     "urllib3>=2.8.0",
 ]
@@ -196,7 +196,6 @@ module = [
     "psycopg2.*",
     "pandas.*",
     "numpy.*",
-    "matplotlib.*",
     "backtrader.*",
     "tushare.*",
     "pytdx.*"
