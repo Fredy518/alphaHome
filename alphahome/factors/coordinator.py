@@ -362,13 +362,18 @@ class FactorCoordinator:
         if source_start:
             start = max(start, source_start)
         missing = self.repository.missing_dates(contract, start, effective_end)
+        recovered = set()
+        if contract.task_name == "factor_g" and requested_start is None:
+            recovered.update(self.repository.historical_g_recovery_dates(
+                recent_start, contract.history_lookback_days
+            ))
 
         previous = self.governance.latest_source_watermarks(contract.task_name)
         previous_for_task = previous.get(contract.task_name, previous)
         if (SNAPSHOT_XMIN_KEY not in previous_for_task or not set(contract.source_tables) <= set(previous_for_task)) and first_existing:
             # Legacy successful runs did not certify consumption. Revalidate
             # the declared smart window, subject to the existing manual-size gate.
-            return FactorDatePolicy.fridays(start, effective_end)
+            return sorted(recovered.union(FactorDatePolicy.fridays(start, effective_end)))
         # Include retained history as well as a requested earlier start.
         # P changes older than both G lookbacks cannot affect a G snapshot.
         first_g = min(first_existing or start, start) if contract.task_name == "factor_g" else None
@@ -376,7 +381,7 @@ class FactorCoordinator:
         dirty: List[date] = []
         if dirty_start:
             dirty = FactorDatePolicy.fridays(max(dirty_start, start), effective_end)
-        return sorted(set(missing) | set(dirty))
+        return sorted(recovered.union(missing, dirty))
 
     @staticmethod
     def _propagate_p_dates(

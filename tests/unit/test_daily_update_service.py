@@ -690,3 +690,19 @@ def test_industry_library_failure_blocks_clusters_but_not_fundpos():
     assert service._failed_dependency_labels(
         {"depends_on": ["pit", "industry_index_library"]}, groups, failed) == ["行业指数母库维护"]
     assert service._failed_dependency_labels({"depends_on": ["features"]}, groups, failed) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch, cutoff", [
+    ("2026-12-18", "2026-12-11"), ("2026-12-19", "2026-12-18"),
+    ("2026-12-20", "2026-12-18"), ("2026-12-24", "2026-12-18"),
+])
+async def test_factor_adapter_uses_prior_completed_friday(monkeypatch, batch, cutoff):
+    from datetime import date
+    from unittest.mock import AsyncMock
+
+    run = AsyncMock(return_value={"status": "success"})
+    monkeypatch.setattr(service.factor_service, "run_factor_execution", run)
+    db, stop = object(), asyncio.Event()
+    await service._run_factors(db, ["factor_g"], stop, date.fromisoformat(batch))
+    run.assert_awaited_once_with(db, ["factor_g"], "smart", end_date=cutoff, stop_event=stop)

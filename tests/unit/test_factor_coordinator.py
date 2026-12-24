@@ -32,6 +32,9 @@ class _PlanRepository:
     def missing_dates(self, contract, _start, _end):
         return list(self.missing.get(contract.task_name, []))
 
+    def historical_g_recovery_dates(self, before, lookback_days):
+        return []
+
     def dirty_start_date(self, _contract, _watermarks, *, first_g_date=None):
         return None
 
@@ -162,3 +165,36 @@ def test_g_missing_same_day_p_counts_as_failure_not_skip():
     assert result["failed_dates"] == 1
     assert result["skipped_dates"] == 0
     assert result["status"] == "error"
+
+
+def test_g_smart_recovers_older_fridays_without_expanding_p():
+    older = date(2003, 1, 3)
+    recent = date(2026, 9, 11)
+    co = _coordinator({"factor_g": [recent]})
+    calls = []
+
+    def recover(before, lookback):
+        calls.append((before, lookback))
+        return [older]
+
+    co.repository.historical_g_recovery_dates = recover
+    plan = co.plan(["factor_g"], mode="smart", batch_started_at=date(2026, 9, 12))
+    assert calls == [(date(2024, 9, 11), 730)]
+    assert plan.task_plans[0].dates == []
+    assert plan.task_plans[1].dates == [older, recent]
+    bounded = co.plan(["factor_g"], mode="smart", start_date=recent, batch_started_at=date(2026, 9, 12))
+    assert bounded.task_plans[1].dates == [recent]
+    assert len(calls) == 1
+
+
+def test_historical_g_dates_respect_smart_limit_and_legacy_watermark():
+    co = _coordinator(max_dates=1)
+    earlier = [date(2003, 1, 3), date(2003, 1, 10)]
+    co.repository.historical_g_recovery_dates = lambda *_: earlier
+    for legacy in (False, True):
+        if legacy:
+            co.governance.latest_source_watermarks = lambda _: {}
+        plan = co.plan(["factor_g"], mode="smart", batch_started_at=date(2026, 9, 12),
+                       expand_dependencies=False)
+        assert plan.status == "needs_manual_backfill"
+        assert plan.task_plans[0].dates[:2] == earlier

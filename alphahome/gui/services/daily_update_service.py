@@ -22,6 +22,7 @@ from ...curation.offfund import maintenance as offfund_maintenance
 from ...curation.industry_clusters import automation as industry_automation
 from ...features import FeatureRegistry
 from ...factors import tasks as factor_tasks
+from ...factors.date_policy import FactorDatePolicy
 from ...fetchers import tasks as fetcher_tasks
 from ...pit import tasks as pit_tasks
 from . import (
@@ -826,7 +827,7 @@ async def _run_factors(
         db_manager,
         names,
         "smart",
-        end_date=day.isoformat(),
+        end_date=FactorDatePolicy().automatic_cutoff(day).isoformat(),
         stop_event=stop_event,
     )
 

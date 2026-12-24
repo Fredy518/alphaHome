@@ -148,6 +148,49 @@ class FactorRepository:
             if value not in existing and value not in expected_no_data
         ]
 
+    def historical_g_recovery_dates(self, before: date, lookback_days: int) -> List[date]:
+        """Recover only retained G Fridays whose whole P window is accounted for.
+
+        The first current G receipt includes blocked history before the first
+        successful snapshot. Never extend an installation back to P inception.
+        An evidenced empty P week is valid history, but not a G target.
+        """
+        rows = self.db.fetch_sync(
+            """
+            WITH g AS (
+                SELECT calc_date, status, output_count, created_at
+                FROM factors.factor_run_date
+                WHERE task_name = 'factor_g' AND is_current AND calc_date < %s
+            ), retained AS (
+                SELECT LEAST((SELECT MIN(calc_date) FROM g),
+                             (SELECT MIN(calc_date) FROM factors.g_factor)) AS since
+            ), p AS (
+                SELECT calc_date, status, output_count,
+                       count(*) FILTER (WHERE (status = 'success' AND output_count > 0)
+                                      OR status = 'expected_no_data') OVER w AS verified,
+                       max(created_at) OVER w AS latest_input
+                FROM factors.factor_run_date
+                WHERE task_name = 'factor_p' AND is_current
+                  AND calc_date BETWEEN (SELECT since FROM retained) - %s AND %s - 1
+                  AND EXTRACT(ISODOW FROM calc_date) = 5
+                WINDOW w AS (ORDER BY calc_date RANGE BETWEEN (%s * INTERVAL '1 day') PRECEDING AND CURRENT ROW)
+            ), actual AS (
+                SELECT calc_date, count(*) AS n FROM factors.g_factor
+                WHERE calc_date >= (SELECT since FROM retained) AND calc_date < %s
+                GROUP BY calc_date
+            )
+            SELECT p.calc_date
+            FROM p LEFT JOIN g USING (calc_date) LEFT JOIN actual USING (calc_date)
+            WHERE p.calc_date >= (SELECT since FROM retained)
+              AND p.status = 'success' AND p.output_count > 0 AND p.verified = %s
+              AND (g.status IS DISTINCT FROM 'success' OR actual.n IS DISTINCT FROM p.output_count
+                   OR g.output_count IS DISTINCT FROM p.output_count OR g.created_at < p.latest_input)
+            ORDER BY p.calc_date
+            """,
+            (before, lookback_days, before, lookback_days, before, lookback_days // 7 + 1),
+        )
+        return [row["calc_date"] for row in rows]
+
     def expected_no_data_dates(
         self,
         task_name: str,
