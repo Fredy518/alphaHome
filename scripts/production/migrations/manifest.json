@@ -1,0 +1,332 @@
+{
+  "version": 1,
+  "migrations": [
+    {
+      "id": "tinysoft_financial_period",
+      "file": "20261217_tinysoft_financial_period.sql",
+      "depends_on": [],
+      "creates": [],
+      "requires": {
+        "tinysoft.fina_pit_ext": [
+          "ts_code",
+          "trade_date",
+          "finance_source",
+          "metric_name",
+          "report_date"
+        ]
+      },
+      "touches": [],
+      "pre": "financial_key",
+      "verify": "financial_key_done"
+    },
+    {
+      "id": "verified_issuer_balance",
+      "file": "20261217_verified_issuer_balance.sql",
+      "depends_on": [],
+      "creates": [
+        "pit.verified_issuer_balance"
+      ],
+      "requires": {},
+      "touches": [],
+      "pre": null,
+      "verify": "issuer_balance_seed"
+    },
+    {
+      "id": "fttm_january_quality",
+      "file": "20261224_fttm_january_quality.sql",
+      "depends_on": [],
+      "creates": [],
+      "requires": {
+        "pit.pit_index_fttm_monthly": [
+          "obs_date",
+          "revision_version",
+          "revision_rate",
+          "is_revision_eligible",
+          "revision_quality_reasons"
+        ],
+        "pit.pit_industry_fttm_monthly": [
+          "obs_date",
+          "revision_version",
+          "revision_rate",
+          "is_revision_eligible",
+          "revision_quality_reasons"
+        ],
+        "features.mv_industry_earnings_observation_monthly": []
+      },
+      "touches": [],
+      "pre": "fttm_materialized",
+      "verify": "fttm_flags"
+    },
+    {
+      "id": "g_factor_quality",
+      "file": "20261224_g_factor_quality.sql",
+      "depends_on": [],
+      "creates": [
+        "factors.g_factor_week_quality",
+        "factors.g_factor_quality"
+      ],
+      "requires": {
+        "factors.factor_run_date": [
+          "task_name",
+          "calc_date",
+          "is_current",
+          "status",
+          "output_count",
+          "created_at"
+        ],
+        "factors.g_factor": [
+          "calc_date",
+          "rank_es",
+          "rank_em",
+          "rank_rm",
+          "rank_pm"
+        ]
+      },
+      "touches": [],
+      "pre": null,
+      "verify": null
+    },
+    {
+      "id": "issuer_valuation_monthly",
+      "file": "20261224_issuer_valuation_monthly.sql",
+      "depends_on": [],
+      "creates": [
+        "issuer.global_index_valuation_monthly",
+        "issuer.valuation_attempt",
+        "rawdata.global_index_valuation_monthly"
+      ],
+      "requires": {},
+      "touches": [],
+      "pre": null,
+      "verify": null
+    },
+    {
+      "id": "wind_p0",
+      "file": "20261224_wind_p0.sql",
+      "depends_on": [],
+      "creates": [
+        "wind.p0_definition",
+        "wind.p0_observation",
+        "wind.p0_request",
+        "wind.p0_issuer_check",
+        "wind.p0_coverage",
+        "wind.p0_credit_spread_bp",
+        "wind.p0_macro_vintages",
+        "rawdata.p0_observation",
+        "rawdata.p0_definition"
+      ],
+      "requires": {
+        "rawdata.macro_bond_rate": [
+          "country",
+          "term",
+          "date",
+          "yield"
+        ]
+      },
+      "touches": [],
+      "pre": null,
+      "verify": null
+    },
+    {
+      "id": "wind_p0_dictionary",
+      "file": "20261224_wind_p0_dictionary.sql",
+      "depends_on": [
+        "wind_p0"
+      ],
+      "creates": [],
+      "requires": {},
+      "touches": [
+        "wind.p0_definition"
+      ],
+      "pre": null,
+      "verify": "p0_dictionary"
+    },
+    {
+      "id": "wind_index_ftm",
+      "file": "20261224_wind_index_ftm.sql",
+      "depends_on": [],
+      "creates": [
+        "wind.index_ftm_monthly",
+        "wind.index_ftm_monthly_request"
+      ],
+      "requires": {},
+      "touches": [],
+      "pre": null,
+      "verify": null
+    },
+    {
+      "id": "wind_index_ftm_scope",
+      "file": "20261224_wind_index_ftm_scope.sql",
+      "depends_on": [
+        "wind_index_ftm"
+      ],
+      "creates": [
+        "wind.index_ftm_universe",
+        "wind.index_ftm_coverage"
+      ],
+      "requires": {},
+      "touches": [
+        "wind.index_ftm_monthly",
+        "wind.index_ftm_monthly_request"
+      ],
+      "pre": null,
+      "verify": null
+    },
+    {
+      "id": "wind_index_ftm_coverage",
+      "file": "20261224_wind_index_ftm_coverage.sql",
+      "depends_on": [
+        "wind_index_ftm_scope"
+      ],
+      "creates": [],
+      "requires": {
+        "rawdata.others_calendar": [
+          "exchange",
+          "cal_date",
+          "is_open"
+        ],
+        "rawdata.index_basic": [
+          "ts_code",
+          "list_date"
+        ]
+      },
+      "touches": [
+        "wind.index_ftm_universe",
+        "wind.index_ftm_coverage"
+      ],
+      "pre": "index_dates",
+      "verify": "index_dates_done"
+    },
+    {
+      "id": "wind_index_ftm_mapping",
+      "file": "20261224_wind_index_ftm_mapping.sql",
+      "depends_on": [
+        "wind_index_ftm"
+      ],
+      "creates": [
+        "rawdata.index_ftm_monthly"
+      ],
+      "requires": {},
+      "touches": [],
+      "pre": "mapping_conflict",
+      "verify": null
+    },
+    {
+      "id": "wind_shared_history",
+      "file": "20261224_wind_shared_history.sql",
+      "depends_on": [
+        "wind_p0"
+      ],
+      "creates": [
+        "wind.p1_definition",
+        "wind.p1_observation",
+        "wind.shared_archive",
+        "wind.shared_review",
+        "wind.shared_coverage",
+        "wind.p0_macro_comparable",
+        "rawdata.p1_definition",
+        "rawdata.p1_observation"
+      ],
+      "requires": {},
+      "touches": [
+        "wind.p0_observation",
+        "wind.p0_request"
+      ],
+      "pre": "shared_p0_constraints",
+      "verify": null
+    },
+    {
+      "id": "wind_monthly_history",
+      "file": "20261224_wind_monthly_history.sql",
+      "depends_on": [
+        "wind_shared_history",
+        "wind_index_ftm"
+      ],
+      "creates": [
+        "wind.monthly_history"
+      ],
+      "requires": {
+        "rawdata.others_calendar": [
+          "exchange",
+          "cal_date",
+          "is_open"
+        ],
+        "rawdata.global_exchange_sessions": [
+          "series_id",
+          "date"
+        ]
+      },
+      "touches": [],
+      "pre": null,
+      "verify": null
+    },
+    {
+      "id": "wind_global_valuation",
+      "file": "20261224_wind_global_valuation.sql",
+      "depends_on": [
+        "wind_monthly_history",
+        "wind_p0_dictionary"
+      ],
+      "creates": [],
+      "requires": {
+        "rawdata.others_calendar": [
+          "exchange",
+          "cal_date",
+          "is_open"
+        ],
+        "rawdata.global_exchange_sessions": [
+          "series_id",
+          "date"
+        ]
+      },
+      "touches": [
+        "wind.p0_definition",
+        "wind.p0_request",
+        "wind.monthly_history"
+      ],
+      "pre": "global_template",
+      "verify": "global_dictionary"
+    },
+    {
+      "id": "wind_history_2010",
+      "file": "20261224_wind_history_2010.sql",
+      "depends_on": [
+        "wind_global_valuation"
+      ],
+      "creates": [],
+      "requires": {
+        "rawdata.others_calendar": [
+          "exchange",
+          "cal_date",
+          "is_open"
+        ],
+        "rawdata.global_exchange_sessions": [
+          "series_id",
+          "date"
+        ]
+      },
+      "touches": [
+        "wind.monthly_history",
+        "wind.p0_coverage"
+      ],
+      "pre": null,
+      "verify": null
+    },
+    {
+      "id": "credit_freight_monthly",
+      "file": "20261224_credit_freight_monthly.sql",
+      "depends_on": [
+        "wind_shared_history"
+      ],
+      "creates": [
+        "wind.credit_freight_monthly"
+      ],
+      "requires": {},
+      "touches": [
+        "wind.p0_observation"
+      ],
+      "pre": "credit_constraint",
+      "verify": null
+    }
+  ]
+}

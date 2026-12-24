@@ -129,6 +129,10 @@ python scripts/production/factor_calculators/g_factor/start_parallel_g_factor_ca
 
 G 因子依赖同日期已有 P 因子数据。
 
+## 数据库迁移
+
+使用清单和迁移入口预览依赖、执行迁移及登记手工安装的存量结构。见[数据库迁移顺序](migrations/README.md)。
+
 ## 生产采集的重试和续跑
 
 生产采集器采用一次初始执行加 `--max_retries` 次重试，等待 `--retry_delay` 秒。临时网络故障、限流或服务端故障进入有上限的重试。认证和业务验证失败直接保留失败。取消信号会结束退避等待。保存结果不明时先核对数据和回执。
