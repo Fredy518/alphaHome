@@ -162,7 +162,7 @@ class FactorRepository:
             WITH latest AS (
                 SELECT DISTINCT ON (calc_date) calc_date, status
                 FROM factors.factor_run_date
-                WHERE task_name = %s
+                WHERE task_name = %s AND is_current
                   AND calc_date BETWEEN %s AND %s
                 ORDER BY calc_date, created_at DESC, run_id DESC
             )

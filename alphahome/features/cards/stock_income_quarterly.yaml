@@ -1,7 +1,7 @@
 # 入库卡片：利润表（季度，PIT 可消费）
 
 name: stock_income_quarterly
-version: "1.0"
+version: "1.1"
 status: pending  # pending / approved / deployed
 
 sources:
@@ -10,7 +10,7 @@ sources:
   - table: rawdata.fina_express
     usage: "业绩快报（express）"
   - table: rawdata.fina_forecast
-    usage: "业绩预告（forecast，中值估计）"
+    usage: "预告累计归母净利润 n_income_attr_p（元），优先区间中值或已披露单端，否则用可见同期基数和增速估算。无依据留空。"
 
 migration:
   original_fetchers: []

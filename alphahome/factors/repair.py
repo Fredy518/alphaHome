@@ -645,13 +645,13 @@ class FactorRepairService:
                         run_id,
                         "factor_p",
                         calc_date_value,
-                        "shadow_unchanged",
+                        "success",
                         input_count=validation.expected_count or len(frame),
                         output_count=len(frame),
                         coverage_rate=validation.coverage_rate,
                         output_checksum=new_checksum,
                         is_current=True,
-                        details={"formula_version": "v2.0"},
+                        details={"formula_version": "v2.0", "repair_action": "shadow_unchanged"},
                     )
                     self._complete_date(repair_id, "p", calc_date_value, len(frame), new_checksum)
                     continue

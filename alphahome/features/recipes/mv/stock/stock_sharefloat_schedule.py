@@ -17,8 +17,9 @@ class StockSharefloatScheduleMV(BaseFeatureView):
     """限售股解禁日程"""
 
     name = "stock_sharefloat_schedule"
-    description = "限售股解禁日程（未来 30/60/90 天解禁市值占比）"
+    description = "限售股解禁日程（未来 30/60/90 天解禁股数占流通股本比例）"
     source_tables = ["rawdata.stock_sharefloat", "rawdata.stock_dailybasic"]
+    required_definition_marker = "disclosed_unlocks"
     refresh_strategy = "full"
 
     create_sql = """
@@ -28,23 +29,24 @@ class StockSharefloatScheduleMV(BaseFeatureView):
             SELECT CURRENT_DATE AS as_of_date
         ),
         latest_mv AS (
-            -- 获取最新的流通市值
+            -- 取截至截面日最近交易记录的流通股本（万股）
             SELECT DISTINCT ON (ts_code)
                 ts_code,
                 circ_mv,
                 total_mv,
+                float_share AS float_shares_wan,
                 trade_date
             FROM rawdata.stock_dailybasic
-            WHERE circ_mv IS NOT NULL 
-                AND circ_mv > 0
+            WHERE trade_date <= (SELECT as_of_date FROM params)
             ORDER BY ts_code, trade_date DESC
         ),
-        float_agg AS (
+        disclosed_unlocks AS (
             SELECT
                 (SELECT as_of_date FROM params) AS as_of_date,
                 m.ts_code,
                 m.circ_mv,
                 m.total_mv,
+                m.float_shares_wan,
                 -- 未来 30 天解禁
                 COALESCE(SUM(f.float_share) FILTER (
                     WHERE f.float_date > (SELECT as_of_date FROM params) 
@@ -70,7 +72,8 @@ class StockSharefloatScheduleMV(BaseFeatureView):
                     AS next_float_share
             FROM latest_mv m
             LEFT JOIN rawdata.stock_sharefloat f ON f.ts_code = m.ts_code
-            GROUP BY m.ts_code, m.circ_mv, m.total_mv
+                AND f.ann_date <= (SELECT as_of_date FROM params)
+            GROUP BY m.ts_code, m.circ_mv, m.total_mv, m.float_shares_wan
         )
         SELECT
             as_of_date,
@@ -83,17 +86,17 @@ class StockSharefloatScheduleMV(BaseFeatureView):
             float_count_30d,
             next_float_date,
             next_float_share,
-            -- 解禁占流通市值比例
-            CASE WHEN circ_mv > 0
-                THEN float_share_30d / circ_mv * 100
+            -- 解禁股数 / 截面流通股本（股），百分比
+            CASE WHEN float_shares_wan > 0
+                THEN float_share_30d / (float_shares_wan * 10000.0) * 100
                 ELSE NULL
             END AS float_ratio_30d_approx,
-            CASE WHEN circ_mv > 0
-                THEN float_share_60d / circ_mv * 100
+            CASE WHEN float_shares_wan > 0
+                THEN float_share_60d / (float_shares_wan * 10000.0) * 100
                 ELSE NULL
             END AS float_ratio_60d_approx,
-            CASE WHEN circ_mv > 0
-                THEN float_share_90d / circ_mv * 100
+            CASE WHEN float_shares_wan > 0
+                THEN float_share_90d / (float_shares_wan * 10000.0) * 100
                 ELSE NULL
             END AS float_ratio_90d_approx,
             -- 距离下次解禁天数
@@ -109,7 +112,7 @@ class StockSharefloatScheduleMV(BaseFeatureView):
             'rawdata.stock_sharefloat,rawdata.stock_dailybasic'::TEXT AS _source_table,
             NOW() AS _processed_at,
             as_of_date AS _data_version
-        FROM float_agg
+        FROM disclosed_unlocks
     """
 
     def get_create_sql(self) -> str:

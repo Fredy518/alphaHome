@@ -29,6 +29,7 @@ class StockFinaIndicatorMV(BaseFeatureView):
     """股票财务指标物化视图（带 PIT 时间窗口）。"""
 
     name = "stock_fina_indicator"
+    required_definition_marker = "period_versions"
     description = "股票财务指标物化视图（带 PIT 时间窗口，源 rawdata.fina_indicator）"
 
     refresh_strategy = "full"
@@ -48,7 +49,7 @@ class StockFinaIndicatorMV(BaseFeatureView):
         sql = """
         CREATE MATERIALIZED VIEW features.mv_stock_fina_indicator AS
         WITH base_data AS (
-            SELECT
+            SELECT DISTINCT ON (ts_code, end_date, ann_date)
                 ts_code,
                 ann_date,
                 end_date,
@@ -82,34 +83,27 @@ class StockFinaIndicatorMV(BaseFeatureView):
                 current_ratio,          -- 流动比率
                 quick_ratio             -- 速动比率
 
-            FROM rawdata.fina_indicator
+            FROM rawdata.fina_indicator src
             WHERE
                 ts_code IS NOT NULL
                 AND ann_date IS NOT NULL
                 AND end_date IS NOT NULL
+            ORDER BY ts_code, end_date, ann_date, update_time DESC NULLS LAST,
+                     md5(row_to_json(src)::text) DESC
         ),
-        -- 获取每个股票的所有不同公告日期（用于计算 PIT 窗口）
-        distinct_ann_dates AS (
-            SELECT DISTINCT ts_code, ann_date
+        period_versions AS (
+            SELECT base_data.*,
+                   LEAD(ann_date) OVER (
+                       PARTITION BY ts_code, end_date ORDER BY ann_date
+                   ) AS next_ann_date
             FROM base_data
-        ),
-        -- 计算下一个不同的公告日期
-        next_dates AS (
-            SELECT
-                ts_code,
-                ann_date,
-                LEAD(ann_date) OVER (
-                    PARTITION BY ts_code
-                    ORDER BY ann_date
-                ) AS next_ann_date
-            FROM distinct_ann_dates
         )
         SELECT
             b.ts_code,
 
             -- PIT 时间范围
             b.ann_date AS query_start_date,
-            COALESCE(n.next_ann_date - INTERVAL '1 day', '2099-12-31'::date)::date AS query_end_date,
+            COALESCE(b.next_ann_date - 1, '2099-12-31'::date)::date AS query_end_date,
             b.end_date AS report_period,
             b.ann_date,
 
@@ -146,8 +140,7 @@ class StockFinaIndicatorMV(BaseFeatureView):
             'rawdata.fina_indicator' AS _source_table,
             NOW() AS _processed_at,
             CURRENT_DATE AS _data_version
-        FROM base_data b
-        LEFT JOIN next_dates n ON b.ts_code = n.ts_code AND b.ann_date = n.ann_date
+        FROM period_versions b
         ORDER BY b.ts_code, b.ann_date DESC;
         """
         return sql.strip()

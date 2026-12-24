@@ -144,67 +144,14 @@ class FinancialIndicatorsCalculator:
         return f"{as_of_date}:{sources_str}:{codes_str}"
 
     def _vectorized_calculate_growth_indicators(self, financial_data: pd.DataFrame) -> pd.DataFrame:
-        """
-        向量化的增长指标计算 - 大幅提升性能
-        使用pandas的向量化操作替代循环查找
-
-        计算的核心指标包括：
-        - revenue_yoy_growth: 营收同比增长率(%)
-        - n_income_yoy_growth: 归属母公司股东的净利润同比增长率(%) ⭐
-          * 基于 n_income_attr_p 字段（归母净利润）
-          * 反映母公司股东实际获得的利润增长情况
-          * 是衡量公司盈利能力的关键指标
-        - operate_profit_yoy_growth: 经营利润同比增长率(%)
-        """
         if financial_data.empty:
             return pd.DataFrame()
-
-        # 按股票分组并排序
-        grouped = financial_data.sort_values(['ts_code', 'end_date'], ascending=[True, False]).groupby('ts_code')
-
-        results = []
-        for ts_code, group in grouped:
-            if len(group) < 2:
-                continue
-
-            # 获取当前最新数据
-            current = group.iloc[0]
-
-            # 查找同比数据（向量化）
-            current_date = pd.to_datetime(current['end_date'])
-            yoy_target_date = current_date - relativedelta(months=12)
-
-            # 在组内查找最接近的同比数据
-            group_dates = pd.to_datetime(group['end_date'])
-            date_diffs = abs((group_dates - yoy_target_date).dt.days)
-
-            # 找到最接近的记录（排除当前记录）
-            min_diff_idx = date_diffs[1:].idxmin() if len(date_diffs) > 1 else None
-
-            if min_diff_idx is not None and date_diffs.loc[min_diff_idx] <= 90:  # 允许90天容差
-                yoy_data = group.loc[min_diff_idx]
-
-                # 安全数值转换
-                current_revenue = self._safe_numeric(current['revenue'])
-                yoy_revenue = self._safe_numeric(yoy_data['revenue'])
-                current_n_income = self._safe_numeric(current['n_income_attr_p'])
-                yoy_n_income = self._safe_numeric(yoy_data['n_income_attr_p'])
-                current_operate_profit = self._safe_numeric(current['operate_profit'])
-                yoy_operate_profit = self._safe_numeric(yoy_data['operate_profit'])
-
-                growth_indicators = {
-                    'ts_code': ts_code,
-                    'revenue_yoy_growth': (current_revenue - yoy_revenue) / yoy_revenue * 100 if yoy_revenue is not None and yoy_revenue > 0 and current_revenue is not None else None,  # 营收同比增长率(%)
-                    'n_income_yoy_growth': (current_n_income - yoy_n_income) / abs(yoy_n_income) * 100 if yoy_n_income is not None and yoy_n_income != 0 and current_n_income is not None else None,  # 归属母公司股东的净利润同比增长率(%)
-                    'operate_profit_yoy_growth': (current_operate_profit - yoy_operate_profit) / abs(yoy_operate_profit) * 100 if yoy_operate_profit is not None and yoy_operate_profit != 0 and current_operate_profit is not None and self._should_calculate_operating_profit_growth(current['data_source']) else None  # 经营利润同比增长率(%)
-                }
-
-                # 过滤掉NaN值
-                growth_indicators = {k: v for k, v in growth_indicators.items() if v is not None and not pd.isna(v)}
-                if growth_indicators:
-                    results.append(growth_indicators)
-
-        return pd.DataFrame(results)
+        rows = []
+        for code, group in financial_data.groupby("ts_code"):
+            values = self._calculate_growth_indicators(group)
+            if values:
+                rows.append({"ts_code": code, **values})
+        return pd.DataFrame(rows)
 
     def calculate_indicators_for_date(
         self,
@@ -303,7 +250,7 @@ class FinancialIndicatorsCalculator:
         # slices. Repeating these conversions for every historical period was
         # the dominant cost of a disclosure-history recovery.
         validate_public_inputs(pit_data, as_of_date)
-        validate_public_inputs(pit_data, as_of_date, available_column='balance_ann_date')
+        self._validate_balance_inputs(pit_data, as_of_date)
         if 'restatement_date' in pit_data and (
             pd.to_datetime(pit_data['restatement_date']) > pd.Timestamp(as_of_date)
         ).any():
@@ -318,7 +265,7 @@ class FinancialIndicatorsCalculator:
         skipped_records = 0
 
         # 按股票分组：使用完整的历史数据作为同比/TTM的计算上下文
-        # 仅对“当前公告日等于 as_of_date”的记录进行计算与入库，历史记录仅作为参考不保存
+        # 旧期上下文只供滚动计算，事件输出仍限于两年。
         for ts_code, stock_data in work_data.groupby('ts_code'):
             try:
                 # 筛选目标数据源
@@ -326,7 +273,7 @@ class FinancialIndicatorsCalculator:
                 if stock_data.empty:
                     continue
 
-                # 仅计算“当日公告”的记录；同时保留完整 stock_data 作为同比/TTM上下文
+                # 同一公告事件可影响多个报告期。
                 try:
                     as_of_dt = pd.to_datetime(as_of_date).date()
                 except Exception:
@@ -348,7 +295,10 @@ class FinancialIndicatorsCalculator:
                     continue
 
                 records = current_rows.to_dict('records')
-                for idx, row in enumerate(records):
+                first_output = as_of_dt - relativedelta(years=2)
+                for row in records:
+                    if row['end_date'] < first_output or pd.isna(row.get('tot_assets')):
+                        continue
                     try:
                         # 传递当前行和完整的股票历史数据用于同比计算
                         context = [r for r in records if r['end_date'] <= row['end_date']]
@@ -388,24 +338,51 @@ class FinancialIndicatorsCalculator:
             'skipped': skipped_records,
         }
 
-    def _calculate_validated_event_record(self, ts_code, as_of_date, latest, records):
-        """Same formulas as the single-row reference, after batch validation.
+    @staticmethod
+    def _validate_balance_inputs(frame, as_of_date):
+        # Income-only rows can supply historical flows but never a balance denominator.
+        has_balance = frame['balance_ann_date'].notna()
+        if 'tot_assets' in frame:
+            has_balance |= frame['tot_assets'].notna()
+        if has_balance.any():
+            validate_public_inputs(frame.loc[has_balance], as_of_date, available_column='balance_ann_date')
 
-        Inputs are private records from the validated, date-normalized batch.
-        Keep the public single-row calculation as a differential reference.
-        """
-        if latest.get('conversion_status') == 'RPT_ORIG':
+    @staticmethod
+    @lru_cache(maxsize=2048)
+    def _quarter_dates(end):
+        if (end.month, end.day) not in ((3, 31), (6, 30), (9, 30), (12, 31)):
+            return ()
+        return tuple(end - relativedelta(months=3 * offset, day=31) for offset in range(5))
+
+    @classmethod
+    def _flow_totals(cls, records):
+        fields = ('revenue', 'oper_cost', 'n_income_attr_p', 'operate_profit')
+        totals = dict.fromkeys(fields)
+        if len(records) < 4:
+            return totals
+        window = records[:4]
+        if tuple(r['end_date'] for r in window) != cls._quarter_dates(window[0]['end_date'])[:4]:
+            return totals
+        if any(r.get('conversion_status') == 'RPT_ORIG' for r in window):
+            return totals
+        for field in fields:
+            values = [r.get(field) for r in window]
+            if all(pd.notna(value) for value in values):
+                totals[field] = sum(values)
+        return totals
+
+    def _calculate_validated_event_record(self, ts_code, as_of_date, latest, records):
+        """Compute one disclosed event from one visible version per period, newest first."""
+        if latest.get('conversion_status') == 'RPT_ORIG' or pd.isna(latest.get('tot_assets')):
             return None
-        totals = {
-            field: sum(r[field] for r in records[:4] if pd.notna(r[field]))
-            for field in ('revenue', 'oper_cost', 'n_income_attr_p', 'operate_profit')
-        }
+        totals = self._flow_totals(records)
         indicators = {
             'ts_code': ts_code, 'end_date': latest['end_date'], 'ann_date': as_of_date,
             'income_ann_date': latest['ann_date'], 'balance_ann_date': latest['balance_ann_date'],
             'source_available_date': max(
                 day for r in records
-                for day in (r['ann_date'], r['balance_ann_date'], r.get('restatement_date'))
+                if r['end_date'] >= (self._quarter_dates(latest['end_date']) or (latest['end_date'],))[-1]
+                for day in (r['ann_date'], latest['balance_ann_date'], r.get('restatement_date'))
                 if pd.notna(day)
             ),
             'pit_contract_version': FINANCIAL_PIT_CONTRACT,
@@ -424,27 +401,23 @@ class FinancialIndicatorsCalculator:
 
     def _growth_from_validated_records(self, records):
         current = records[0]
-        target = current['end_date'] - relativedelta(months=12)
-        nearest = min(records[1:], key=lambda r: abs((r['end_date']-target).days), default=None)
-        vectorized_policy = nearest is not None and abs((nearest['end_date']-target).days) <= 90
-        if vectorized_policy:
-            baseline = nearest
-        else:
-            candidates = [r for r in records if r['end_date'] <= target]
-            reports = [r for r in candidates if r['data_source'] == 'report']
-            baseline = next(iter(reports or (candidates if current['data_source'] in ('express','forecast') else [])), None)
-        if baseline is None:
+        dates = self._quarter_dates(current['end_date'])
+        if not dates or current.get('conversion_status') == 'RPT_ORIG':
+            return {}
+        baseline = next((r for r in records[1:] if r['end_date'] == dates[4]), None)
+        if baseline is None or baseline.get('conversion_status') == 'RPT_ORIG':
             return {}
         result = {}
-        for field, output in (('revenue','revenue_yoy_growth'),('n_income_attr_p','n_income_yoy_growth'),('operate_profit','operate_profit_yoy_growth')):
-            value = self._safe_numeric(current[field]);prior = self._safe_numeric(baseline[field])
-            allowed = value is not None and prior is not None and (prior > 0 if field=='revenue' else prior != 0)
-            if field == 'operate_profit':
-                allowed = allowed and self._should_calculate_operating_profit_growth(current['data_source'])
-                if not vectorized_policy and current['data_source']=='express' and value in (None,0):allowed=False
-            growth = (value-prior)/(prior if field=='revenue' else abs(prior))*100 if allowed else None
-            if not vectorized_policy or (growth is not None and not pd.isna(growth)):
-                result[output] = growth
+        for field, output in (('revenue', 'revenue_yoy_growth'),
+                              ('n_income_attr_p', 'n_income_yoy_growth'),
+                              ('operate_profit', 'operate_profit_yoy_growth')):
+            value = self._safe_numeric(current.get(field))
+            prior = self._safe_numeric(baseline.get(field))
+            if value is None or prior is None or prior == 0 or (field == 'revenue' and prior < 0):
+                continue
+            if field == 'operate_profit' and not self._should_calculate_operating_profit_growth(current['data_source']):
+                continue
+            result[output] = (value - prior) / abs(prior) * 100
         return result
 
     def _calculate_single_stock_indicators(
@@ -471,57 +444,32 @@ class FinancialIndicatorsCalculator:
                 & pd.to_datetime(financial_data['ann_date']).le(pd.Timestamp(as_of_date))
             ].sort_values('end_date', ascending=False, kind='mergesort').reset_index(drop=True)
             validate_public_inputs(financial_data, as_of_date)
-            validate_public_inputs(financial_data, as_of_date, available_column='balance_ann_date')
-            ttm_data = financial_data.head(4)
-            available = pd.concat([
-                pd.to_datetime(financial_data[col])
-                for col in ('ann_date', 'balance_ann_date', 'restatement_date')
-                if col in financial_data
-            ]).max().date()
-            if available > pd.Timestamp(as_of_date).date():
+            self._validate_balance_inputs(financial_data, as_of_date)
+            if 'restatement_date' in financial_data and (
+                pd.to_datetime(financial_data['restatement_date']) > pd.Timestamp(as_of_date)
+            ).any():
                 raise ValueError("future restatement in indicator inputs")
-
+            for col in ('end_date', 'ann_date', 'balance_ann_date'):
+                financial_data[col] = pd.to_datetime(financial_data[col]).dt.date
+            records = financial_data.to_dict('records')
+            if not records or records[0]['ann_date'] != pd.Timestamp(latest['ann_date']).date():
+                raise ValueError("target event missing or unavailable")
             if force_data_source:
-                original_data_source = force_data_source
-            else:
-                original_data_source = latest['data_source']
-            unified_data_source = self._unify_data_source(original_data_source)
-
-            indicators: Dict[str, Any] = {
-                'ts_code': ts_code,
-                'end_date': latest['end_date'],
-                'ann_date': pd.Timestamp(as_of_date).date(),
-                'income_ann_date': latest['ann_date'],
-                'balance_ann_date': latest['balance_ann_date'],
-                'source_available_date': available,
-                'pit_contract_version': FINANCIAL_PIT_CONTRACT,
-                'availability_basis': PUBLIC_AVAILABILITY_BASIS,
-                'data_source': unified_data_source,
-                'data_completeness': latest.get('data_completeness', 'complete'),
-                'balance_sheet_lag': self._safe_numeric_for_calc(latest.get('balance_sheet_lag', 0), 0),
-
-            }
-
-            indicators.update(self._calculate_core_p_indicators(latest, ttm_data))
-            indicators.update(self._calculate_profitability_indicators(latest, ttm_data))
-            indicators.update(self._calculate_efficiency_indicators(latest, ttm_data))
-            indicators.update(self._calculate_structure_indicators(latest))
-            indicators.update(self._calculate_growth_indicators_optimized(financial_data))
-
-            indicators = self._fill_forecast_revenue_growth(
-                indicators, ts_code, latest['end_date'], latest['ann_date'], unified_data_source
+                records[0]['data_source'] = force_data_source
+            return self._calculate_validated_event_record(
+                ts_code, pd.Timestamp(as_of_date).date(), records[0], records
             )
-            indicators.update(self._assess_data_quality(indicators))
-            return indicators
         except Exception as e:
             self.logger.error(f"计算 {ts_code} 单股指标失败: {e}")
             return None
 
     def _calculate_core_p_indicators(self, latest: pd.Series, ttm_data: pd.DataFrame, *, totals=None) -> Dict[str, float]:
         indicators = {}
-        ttm_revenue = self._safe_numeric(totals['revenue'] if totals is not None else ttm_data['revenue'].sum())
-        ttm_oper_cost = self._safe_numeric(totals['oper_cost'] if totals is not None else ttm_data['oper_cost'].sum())
-        ttm_n_income = self._safe_numeric(totals['n_income_attr_p'] if totals is not None else ttm_data['n_income_attr_p'].sum())
+        if totals is None:
+            totals = self._flow_totals(ttm_data.to_dict('records'))
+        ttm_revenue = self._safe_numeric(totals['revenue'])
+        ttm_oper_cost = self._safe_numeric(totals['oper_cost'])
+        ttm_n_income = self._safe_numeric(totals['n_income_attr_p'])
         tot_assets = self._safe_numeric(latest.get('tot_assets'))
         tot_equity = self._safe_numeric(latest.get('tot_equity'))
 
@@ -539,9 +487,11 @@ class FinancialIndicatorsCalculator:
 
     def _calculate_profitability_indicators(self, latest: pd.Series, ttm_data: pd.DataFrame, *, totals=None) -> Dict[str, float]:
         indicators = {}
-        ttm_revenue = self._safe_numeric(totals['revenue'] if totals is not None else ttm_data['revenue'].sum())
-        ttm_n_income = self._safe_numeric(totals['n_income_attr_p'] if totals is not None else ttm_data['n_income_attr_p'].sum())
-        ttm_operate_profit = self._safe_numeric(totals['operate_profit'] if totals is not None else ttm_data['operate_profit'].sum())
+        if totals is None:
+            totals = self._flow_totals(ttm_data.to_dict('records'))
+        ttm_revenue = self._safe_numeric(totals['revenue'])
+        ttm_n_income = self._safe_numeric(totals['n_income_attr_p'])
+        ttm_operate_profit = self._safe_numeric(totals['operate_profit'])
         tot_assets = self._safe_numeric(latest.get('tot_assets'))
 
         if ttm_revenue is not None and ttm_revenue > 0:
@@ -557,7 +507,9 @@ class FinancialIndicatorsCalculator:
 
     def _calculate_efficiency_indicators(self, latest: pd.Series, ttm_data: pd.DataFrame, *, totals=None) -> Dict[str, float]:
         indicators = {}
-        ttm_revenue = self._safe_numeric(totals['revenue'] if totals is not None else ttm_data['revenue'].sum())
+        if totals is None:
+            totals = self._flow_totals(ttm_data.to_dict('records'))
+        ttm_revenue = self._safe_numeric(totals['revenue'])
         tot_assets = self._safe_numeric(latest.get('tot_assets'))
         tot_equity = self._safe_numeric(latest.get('tot_equity'))
 
@@ -607,165 +559,16 @@ class FinancialIndicatorsCalculator:
             return False
 
     def _calculate_growth_indicators_optimized(self, financial_data: pd.DataFrame) -> Dict[str, float]:
-        """
-        优化的增长指标计算 - 使用向量化和缓存
-        """
-        if financial_data.empty:
-            return {}
-
-        # 尝试从向量化的方法获取增长指标
-        growth_df = self._vectorized_calculate_growth_indicators(financial_data)
-        if not growth_df.empty:
-            # 如果有向量化的结果，直接使用
-            growth_row = growth_df.iloc[0] if len(growth_df) > 0 else None
-            if growth_row is not None:
-                return {k: v for k, v in growth_row.items() if k != 'ts_code' and v is not None}
-
-        # 回退到原来的方法（但使用缓存优化）
         return self._calculate_growth_indicators(financial_data)
 
     def _calculate_growth_indicators(self, financial_data: pd.DataFrame) -> Dict[str, float]:
-        """
-        原始增长指标计算方法（带缓存优化）
-        """
-        indicators: Dict[str, float] = {}
-        data = financial_data.sort_values('end_date', ascending=False)
-        if len(data) < 1:
-            return indicators
-
-        current = data.iloc[0]
-        current_data_source = current['data_source']
-        current_end_date = current['end_date']
-        ts_code = current['ts_code']
-
-        # 使用缓存的同比数据查找
-        cache_key = f"{ts_code}:{current_end_date}:{current_data_source}"
-        if cache_key in self._yoy_cache:
-            yoy_data = self._yoy_cache[cache_key]
-            self.stats['cache_hits'] += 1
-        else:
-            yoy_data = self._find_yoy_baseline_data(financial_data, current_end_date, current_data_source)
-            if self.enable_cache:
-                self._yoy_cache[cache_key] = yoy_data
-                self.stats['cache_misses'] += 1
-
-        # 调试日志：记录同比数据查找结果
-        if yoy_data is None:
-            self.logger.debug(f"[{ts_code}] 未找到同比基期数据: {current_end_date}")
-
-        if yoy_data is not None:
-            # 安全数值转换
-            current_revenue = self._safe_numeric(current['revenue'])
-            yoy_revenue = self._safe_numeric(yoy_data['revenue'])
-            current_n_income = self._safe_numeric(current['n_income_attr_p'])
-            yoy_n_income = self._safe_numeric(yoy_data['n_income_attr_p'])
-            current_operate_profit = self._safe_numeric(current['operate_profit'])
-            yoy_operate_profit = self._safe_numeric(yoy_data['operate_profit'])
-
-            # 计算营收同比增长率
-            if yoy_revenue is not None and yoy_revenue > 0 and current_revenue is not None:
-                indicators['revenue_yoy_growth'] = (current_revenue - yoy_revenue) / yoy_revenue * 100
-            else:
-                indicators['revenue_yoy_growth'] = None
-
-            # 计算净利润同比增长率
-            if yoy_n_income is not None and yoy_n_income != 0 and current_n_income is not None:
-                indicators['n_income_yoy_growth'] = (current_n_income - yoy_n_income) / abs(yoy_n_income) * 100
-            else:
-                indicators['n_income_yoy_growth'] = None
-
-            # 计算经营利润同比增长率
-            if not self._should_calculate_operating_profit_growth(current_data_source):
-                indicators['operate_profit_yoy_growth'] = None
-            elif current_data_source == 'express' and (current_operate_profit is None or current_operate_profit == 0):
-                indicators['operate_profit_yoy_growth'] = None
-            elif yoy_operate_profit is not None and yoy_operate_profit != 0 and current_operate_profit is not None:
-                indicators['operate_profit_yoy_growth'] = (current_operate_profit - yoy_operate_profit) / abs(yoy_operate_profit) * 100
-            else:
-                indicators['operate_profit_yoy_growth'] = None
-
-        return indicators
-
-    def _fill_forecast_revenue_growth(self, indicators: Dict[str, float], ts_code: str, end_date, ann_date, current_data_source: str) -> Dict[str, float]:
-        if current_data_source != 'forecast':
-            return indicators
-        revenue_growth = indicators.get('revenue_yoy_growth')
-        if revenue_growth is not None:
-            try:
-                import math
-                if not pd.isna(revenue_growth):
-                    return indicators
-            except (TypeError, ValueError):
-                if str(revenue_growth).lower() != 'nan':
-                    return indicators
-        try:
-            fill_query = f"""
-            SELECT data_source, end_date, ann_date, revenue_yoy_growth
-            FROM {PITConfig.PIT_SCHEMA}.pit_financial_indicators
-            WHERE ts_code = %s AND ann_date <= %s
-              AND data_source IN ('express','report')
-              AND revenue_yoy_growth IS NOT NULL
-            ORDER BY ann_date DESC,
-                     CASE data_source WHEN 'express' THEN 1 WHEN 'report' THEN 2 ELSE 3 END
-            LIMIT 1
-            """
-            fill_result = self.context.query_dataframe(fill_query, (ts_code, ann_date))
-            if fill_result is not None and not fill_result.empty:
-                fill_row = fill_result.iloc[0]
-                indicators['revenue_yoy_growth'] = float(fill_row['revenue_yoy_growth'])
-        except Exception as e:
-            self.logger.warning(f"填充forecast营收增长失败: {ts_code} {end_date} - {e}")
-        return indicators
-
-    def _find_yoy_baseline_data(self, financial_data: pd.DataFrame, current_end_date, current_data_source) -> Optional[pd.Series]:
-        try:
-            if isinstance(current_end_date, str):
-                current_date = datetime.strptime(current_end_date, '%Y-%m-%d').date()
-            elif isinstance(current_end_date, datetime):
-                current_date = current_end_date.date()
-            elif isinstance(current_end_date, date):
-                current_date = current_end_date  # PIT日期处理：直接使用日期对象
-            else:
-                self.logger.warning(f"不支持的日期类型: {type(current_end_date)}")
-                return None
-            yoy_target_date = current_date - relativedelta(months=12)
-            data = financial_data.sort_values('end_date', ascending=False)
-
-            # 查找最接近但不晚于目标日期的基准数据
-            baseline_candidates = data[data['end_date'] <= yoy_target_date]
-
-            # 特殊年份的同比调试信息（仅在需要诊断时启用）
-            # if current_end_date.year in [1997, 1998, 1999]:
-            #     self.logger.info(f"[{ts_code}] 同比查找: 目标={yoy_target_date}, 当前={current_end_date}, 基准候选={len(baseline_candidates)}")
-            #     if len(baseline_candidates) > 0:
-            #         self.logger.info(f"[{ts_code}] 基准日期范围: {baseline_candidates['end_date'].min()} 到 {baseline_candidates['end_date'].max()}")
-
-            if current_data_source in ['express', 'forecast']:
-                # 对于预告和快报，优先使用正式报告数据作为基准
-                report_candidates = baseline_candidates[baseline_candidates['data_source'] == 'report']
-                if not report_candidates.empty:
-                    # 选择最接近目标日期的报告数据
-                    closest_idx = (report_candidates['end_date'] - yoy_target_date).abs().idxmin()
-                    return report_candidates.loc[closest_idx]
-                else:
-                    # 如果没有报告数据，使用任何可用的历史数据
-                    if not baseline_candidates.empty:
-                        closest_idx = (baseline_candidates['end_date'] - yoy_target_date).abs().idxmin()
-                        return baseline_candidates.loc[closest_idx]
-            else:
-                # 对于正式报告，查找最近的报告数据（排除当前记录）
-                report_candidates = baseline_candidates[
-                    (baseline_candidates['data_source'] == 'report') &
-                    (baseline_candidates['end_date'] != current_end_date)
-                ]
-                if not report_candidates.empty:
-                    # 选择最接近目标日期的报告数据
-                    closest_idx = (report_candidates['end_date'] - yoy_target_date).abs().idxmin()
-                    return report_candidates.loc[closest_idx]
-            return None
-        except Exception as e:
-            self.logger.warning(f"查找同比基期数据失败: {e}")
-            return None
+        if financial_data.empty:
+            return {}
+        work = financial_data.copy()
+        work['end_date'] = pd.to_datetime(work['end_date']).dt.date
+        return self._growth_from_validated_records(
+            work.sort_values('end_date', ascending=False, kind='stable').to_dict('records')
+        )
 
     def _unify_data_source(self, s: str) -> str:
         """统一数据源命名，兼容历史命名"""
@@ -831,7 +634,10 @@ class FinancialIndicatorsCalculator:
                     outlier_flags.append(f'{indicator}_moderate')
 
         # PIT质量等级划分：基于数据完整性和异常程度综合评估
-        if extreme_outlier_flags:
+        # An unrelated outlier must not promote an incomplete stock into the P universe.
+        if valid_count < 2:
+            quality_indicators['data_quality'] = 'low' if valid_count else 'invalid'
+        elif extreme_outlier_flags:
             # 安全地检查核心指标是否有正值，避免 None 和数值比较
             has_positive_core = False
             for k in core_indicators:
@@ -844,12 +650,8 @@ class FinancialIndicatorsCalculator:
             quality_indicators['data_quality'] = 'normal'
         elif valid_count >= 3:
             quality_indicators['data_quality'] = 'high'
-        elif valid_count >= 2:
-            quality_indicators['data_quality'] = 'normal'
-        elif valid_count >= 1:
-            quality_indicators['data_quality'] = 'low'
         else:
-            quality_indicators['data_quality'] = 'invalid'
+            quality_indicators['data_quality'] = 'normal'
         quality_indicators['calculation_status'] = 'success'
         return quality_indicators
 
@@ -886,7 +688,7 @@ class FinancialIndicatorsCalculator:
             count_query = f"""
             SELECT COUNT(*) as total_rpt_orig_count
             FROM {PITConfig.PIT_SCHEMA}.pit_income_quarterly
-            WHERE ann_date <= %s AND end_date >= DATE(%s) - INTERVAL '2 years' AND ts_code = ANY(%s)
+            WHERE ann_date <= %s AND end_date >= DATE(%s) - INTERVAL '3 years' AND ts_code = ANY(%s)
               AND data_source = ANY(%s)
               AND conversion_status = 'RPT_ORIG'
             """
@@ -937,7 +739,7 @@ class FinancialIndicatorsCalculator:
                                 CASE data_source WHEN 'report' THEN 1 WHEN 'express' THEN 2 WHEN 'forecast' THEN 3 ELSE 5 END
                    ) as rn
             FROM {PITConfig.PIT_SCHEMA}.pit_income_quarterly
-            WHERE ann_date <= %s AND end_date >= DATE(%s) - INTERVAL '2 years' AND ts_code = ANY(%s)
+            WHERE ann_date <= %s AND end_date >= DATE(%s) - INTERVAL '3 years' AND ts_code = ANY(%s)
               AND data_source = ANY(%s)
         ),
         latest_balance AS (
@@ -985,7 +787,6 @@ class FinancialIndicatorsCalculator:
         ) prev ON true
         LEFT JOIN (SELECT * FROM latest_balance WHERE rn=1) b
             ON b.ts_code = i.ts_code AND b.end_date = i.end_date
-        WHERE b.tot_assets IS NOT NULL
         ORDER BY i.ts_code, i.end_date DESC
         """
         params = (as_of_date, as_of_date, stock_codes, list(target_sources), as_of_date, stock_codes, as_of_date)
@@ -998,7 +799,9 @@ class FinancialIndicatorsCalculator:
                 'pit_contract_version': frame['balance_pit_contract_version'],
                 'availability_basis': frame['balance_availability_basis'],
             })
-            validate_public_inputs(balance, as_of_date)
+            present = frame['balance_ann_date'].notna() | frame['tot_assets'].notna()
+            if present.any():
+                validate_public_inputs(balance.loc[present], as_of_date)
         return frame
 
     def _save_indicators_batch(self, indicators_list: List[Dict[str, Any]]) -> None:

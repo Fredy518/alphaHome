@@ -45,6 +45,7 @@ class PITConfig:
                 'report_source_selection_basis': 'varchar(64)',
                 'forecast_horizon_days': 'integer',
                 'forecast_horizon_bucket': 'varchar(32)',
+                'forecast_proxy_fields': 'varchar(32)',
                 'forecast_horizon_status': 'varchar(32)',
                 'is_future_target': 'boolean',
                 'is_usable_forecast': 'boolean',
@@ -117,7 +118,7 @@ class PITConfig:
             'source_tables': ['pit_income_quarterly', 'pit_balance_quarterly'],
             'key_fields': ['ts_code', 'end_date', 'ann_date'],
             'data_fields': [
-                'gpa_ttm',           # 总资产利润率TTM
+                'gpa_ttm',           # 毛利率TTM（%）
                 'roe_excl_ttm',      # 净资产收益率(扣除少数股东权益)TTM
                 'roa_excl_ttm',      # 总资产报酬率(扣除少数股东权益)TTM
                 'revenue_yoy_growth',          # 营收同比增长率(%)

@@ -77,6 +77,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
         """Create/migrate the table, including fields needed downstream."""
         super()._ensure_table_exists()
         self._ensure_income_annual_actual_columns()
+        self._require_columns({'forecast_proxy_fields': 'varchar(32)'})
 
     def full_backfill(self,
                      start_date: str = None,
@@ -583,7 +584,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
     def _fetch_income_forecast(self, start_date: str, end_date: str, ts_code: Optional[str] = None) -> pd.DataFrame:
         """从 tushare.fina_forecast 获取业绩预告（Forecast）
         优化：自适应列名，优先使用净利润区间的中值；同时写入 net_profit_mid 作为预告中值保留。
-        注意：为便于对比，短期继续将中值写入 n_income_attr_p；长期建议仅存 net_profit_mid，n_income_attr_p 留空。
+        中值按累计口径保留在 net_profit_mid，季度化后 n_income_attr_p 只保留可验证的单季值。
         """
         cols = self._get_table_columns(PITConfig.TUSHARE_SCHEMA, 'fina_forecast')
         min_cands = ['net_profit_min','netprofit_min','n_income_min','profit_min']
@@ -611,7 +612,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
             select_parts += [f"{min_col} AS net_profit_min"]
         if max_col:
             select_parts += [f"{max_col} AS net_profit_max"]
-        if one_col and not (min_col or max_col):
+        if one_col and one_col not in (min_col, max_col):
             select_parts += [f"{one_col} AS net_profit"]
         if pct_min_col:
             select_parts += [f"{pct_min_col} AS p_change_min"]
@@ -660,7 +661,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
                     base_df = base_df.copy()
                     base_df['end_date'] = pd.to_datetime(base_df['end_date']).dt.date
                     base_df['ann_date'] = pd.to_datetime(base_df['ann_date']).dt.date
-                    base_df = base_df.sort_values(['ann_date', 'update_time', 'source_version_hash'], kind='mergesort')
+                    base_df = base_df.sort_values(['ann_date', 'update_time', 'source_version_hash'], kind='mergesort', na_position='first')
                     # Preserve the sorted event winner, without scanning every
                     # stock/period for every forecast in a full-history rebuild.
                     public_bases = {
@@ -678,7 +679,8 @@ class PITIncomeQuarterlyManager(PITTableManager):
                         chosen.append(value)
                     work['yoy_base'] = pd.Series(chosen, index=work.index, dtype=object)
         except Exception as e:
-            self.logger.debug(f"FC-YOY-BASE: failed to build yoy base: {e}")
+            self.logger.exception(f"FC-YOY-BASE: failed to build yoy base: {e}")
+            raise
 
         # 统一构造 mid（元），记录来源阶段
         range_mid = None; single_mid = None; pct_mid = None
@@ -688,7 +690,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
             max_v = pd.to_numeric(work.get('net_profit_max'), errors='coerce') if 'net_profit_max' in work.columns else None
             if min_v is not None or max_v is not None:
                 if min_v is not None and max_v is not None:
-                    range_mid = (min_v + max_v) / 2.0
+                    range_mid = (min_v.fillna(max_v) + max_v.fillna(min_v)) / 2.0
                 else:
                     range_mid = min_v if min_v is not None else max_v
                 if range_mid is not None:
@@ -712,19 +714,11 @@ class PITIncomeQuarterlyManager(PITTableManager):
             else:
                 base_yuan = yoy_series
             if base_yuan is not None:
-                est_min = None; est_max = None
-                pct_min = pd.to_numeric(work['p_change_min'], errors='coerce') if 'p_change_min' in work.columns else None
-                pct_max = pd.to_numeric(work['p_change_max'], errors='coerce') if 'p_change_max' in work.columns else None
-                if pct_min is not None:
-                    est_min = base_yuan.astype(float) * (1.0 + pct_min.astype(float) / 100.0)
-                if pct_max is not None:
-                    est_max = base_yuan.astype(float) * (1.0 + pct_max.astype(float) / 100.0)
-                if est_min is not None and est_max is not None:
-                    pct_mid = est_min.where(est_min.notna(), est_max)
-                    pct_mid = pct_mid.where(pct_mid.notna(), est_max.where(est_max.notna(), est_min))
-                    pct_mid = (pct_mid + (est_max.where(est_max.notna(), est_min))) / 2.0 if est_max is not None else est_min
-                elif est_min is not None or est_max is not None:
-                    pct_mid = est_min if est_min is not None else est_max
+                changes = work.filter(items=['p_change_min', 'p_change_max'])
+                pct = changes.apply(pd.to_numeric, errors='coerce').mean(axis=1)
+                base = base_yuan.astype(float)
+                # A positive change on a loss means a smaller loss.
+                pct_mid = base + base.abs() * pct / 100.0
 
         # 合并候选（逐行优先级：range -> single -> pct），避免某一候选列全为空时覆盖其它有效候选
         mid = None
@@ -888,7 +882,8 @@ class PITIncomeQuarterlyManager(PITTableManager):
                 if kept_hint > 0:
                     self.logger.info(f"方案1：保留 forecast 线索行 {kept_hint} 条（fc_hint=True）")
         except Exception as e:
-            self.logger.error(f"季度化处理失败: {e}")
+            self.logger.exception(f"季度化处理失败: {e}")
+            raise
 
         # 5.6 为 forecast 记录填充利润代理字段
         processed_data = self._fill_forecast_profit_proxies(processed_data)
@@ -1428,6 +1423,9 @@ class PITIncomeQuarterlyManager(PITTableManager):
             stat = stats[source]
             stat['total_records'] += int(target)
             suffix = {'report': 'RPT', 'express': 'EXP', 'forecast': 'FC'}[source]
+            if source == 'forecast' and pd.isna(row.get('n_income_attr_p')):
+                work.loc[idx, 'conversion_status'] = 'FC_MID_KEEP'
+                continue
             if row['quarter'] == 1:
                 work.loc[idx, 'conversion_status'] = 'QTR_DIFF_' + suffix
                 continue
@@ -1446,10 +1444,10 @@ class PITIncomeQuarterlyManager(PITTableManager):
                 previous_value = pd.to_numeric(previous[field], errors='coerce') if previous is not None else None
                 if pd.notna(current_value) and pd.notna(previous_value):
                     work.loc[idx, field] = current_value - previous_value
-                    valid = True
-                elif source == 'forecast' and field == 'n_income_attr_p':
-                    work.loc[idx, field] = current_value
+                    if source != 'forecast' or field == 'n_income_attr_p':
+                        valid = True
                 else:
+                    # Keep a non-quarterizable midpoint only in net_profit_mid.
                     work.loc[idx, field] = None
                     stat['field_affected_breakdown'][field] += int(target)
                     stat['affected_single_calculation'] += int(target)
@@ -1558,26 +1556,19 @@ class PITIncomeQuarterlyManager(PITTableManager):
         if not mask_forecast.any():
             return work
 
-        # 仅对存在归母净利预告的行进行处理
-        mask_source_profit = work['n_income_attr_p'].notna()
-
-        # 目标是 forecast 数据，且有归母净利，且任一代理字段为空
-        mask_target = mask_forecast & mask_source_profit & work[proxy_fields].isna().any(axis=1)
-
-        if mask_target.any():
-            self.logger.info(f"为 {mask_target.sum()} 条 forecast 记录填充利润代理字段")
-
-            # 方案1：直接在同一个循环中处理所有代理字段
-            # n_income（净利润）和 total_profit（利润总额）都使用归母净利作为代理值
-            # 这是合理的近似，因为在业绩预告中通常只披露归母净利
-            for field in proxy_fields:
-                # 仅填充空值
-                values = work.loc[mask_target, field]
-                work.loc[mask_target, field] = values.where(values.notna(), work.loc[mask_target, 'n_income_attr_p'])
-
-            # 更新状态标记
-            if 'conversion_status' in work.columns:
-                work.loc[mask_target, 'conversion_status'] = 'FC_PROFIT_PROXY'
+        # Only a quarterized amount may serve as a single-quarter proxy.
+        if 'forecast_proxy_fields' not in work:
+            work['forecast_proxy_fields'] = None
+        if 'conversion_status' not in work:
+            return work
+        usable = (mask_forecast & work['n_income_attr_p'].notna()
+                  & work['conversion_status'].eq('QTR_DIFF_FC'))
+        for field in proxy_fields:
+            fill = usable & work[field].isna()
+            if fill.any():
+                previous = work.loc[fill, 'forecast_proxy_fields'].fillna('')
+                work.loc[fill, 'forecast_proxy_fields'] = (previous + ',' + field).str.lstrip(',')
+                work.loc[fill, field] = work.loc[fill, 'n_income_attr_p']
 
         return work
 
@@ -1623,6 +1614,9 @@ class PITIncomeQuarterlyManager(PITTableManager):
             end = pd.Timestamp(end).date()
             announced = pd.Timestamp(announced).date()
             missing = [f for f in fields if pd.isna(work.at[idx, f])]
+            if work.at[idx, 'data_source'] == 'forecast' and 'total_profit' in missing:
+                # A previous report's total profit is not a forecast.
+                missing.remove('total_profit')
             for lag in (0, 1, 2):
                 period = end if not lag else self._prev_quarter_end(end, lag)
                 choices = versions.get((code, period), {})
@@ -1760,6 +1754,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
             'net_profit_mid',
             'total_profit',
             'n_income',
+            'forecast_proxy_fields',
             'forecast_horizon_days',
             'forecast_horizon_bucket',
             'forecast_horizon_status',

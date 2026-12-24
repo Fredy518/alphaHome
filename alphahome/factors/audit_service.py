@@ -149,7 +149,7 @@ class FactorAuditService:
                     ), ledger AS (
                         SELECT DISTINCT ON (calc_date) calc_date, status
                         FROM factors.factor_run_date
-                        WHERE task_name = $3
+                        WHERE task_name = $3 AND is_current
                           AND calc_date BETWEEN $1::date AND $2::date
                         ORDER BY calc_date, created_at DESC, run_id DESC
                     )

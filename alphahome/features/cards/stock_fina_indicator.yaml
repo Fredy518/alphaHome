@@ -1,12 +1,12 @@
 # 入库卡片：财务指标（季度，PIT 可消费）
 
 name: stock_fina_indicator
-version: "1.0"
+version: "1.1"
 status: pending  # pending / approved / deployed
 
 sources:
   - table: rawdata.fina_indicator
-    usage: "财务指标（公告日/报告期，PIT 窗口展开）"
+    usage: "各股票各报告期独立切窗，闭区间。同日多期并存，取最新可见期需先按窗口过滤，再按报告期降序取首行。"
 
 migration:
   original_fetchers: []

@@ -1,14 +1,14 @@
 # 入库卡片：限售股解禁日程
 
 name: stock_sharefloat_schedule
-version: "1.0"
+version: "1.1"
 status: pending
 
 sources:
   - table: rawdata.stock_sharefloat
     usage: "限售股解禁明细（日期/股数/股东）"
   - table: rawdata.stock_dailybasic
-    usage: "流通市值（用于计算解禁占比）"
+    usage: "仅纳入截面日已公告的解禁。未来 30/60/90 天解禁股数 ÷ 最近交易日流通股本（万股 × 10000）× 100，股本非正或缺失时比例为空。"
 
 migration:
   original_fetchers: []

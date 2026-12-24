@@ -35,20 +35,31 @@ def financial_input_gap_sql(placeholder="%s"):
               AND has_balance
             ORDER BY ts_code, ann_date DESC, end_date DESC,
                      CASE data_source WHEN 'report' THEN 0 ELSE 1 END
-        ), missing AS (
-            SELECT e.ts_code FROM eligible e CROSS JOIN boundary
-            WHERE NOT EXISTS (
-                SELECT 1 FROM pit.pit_financial_indicators f
+        ), classified AS (
+            -- A processed disclosure with insufficient core metrics is not a
+            -- missing calculation. It still cannot enter a P cross-section.
+            SELECT e.ts_code, f.usable, f.insufficient
+            FROM eligible e CROSS JOIN boundary
+            LEFT JOIN LATERAL (
+                SELECT calculation_status='success' AND data_quality IN (
+                           'high','normal','outlier_high','outlier_low'
+                       ) AS usable,
+                       calculation_status='success' AND (
+                           (data_quality='invalid' AND num_nonnulls(gpa_ttm,roe_excl_ttm,roa_excl_ttm)=0)
+                           OR (data_quality='low' AND num_nonnulls(gpa_ttm,roe_excl_ttm,roa_excl_ttm)=1)
+                       ) AS insufficient
+                FROM pit.pit_financial_indicators f
                 WHERE f.ts_code=e.ts_code AND f.end_date=e.end_date
                   AND f.ann_date>=e.ann_date AND f.ann_date<=boundary.cutoff
                   AND f.data_source IN ('report','express')
-                  AND f.calculation_status='success'
-                  AND f.data_quality IN ('high','normal','outlier_high','outlier_low')
-            )
+                ORDER BY f.ann_date DESC, CASE f.data_source WHEN 'report' THEN 0 ELSE 1 END
+                LIMIT 1
+            ) f ON TRUE
         )
         SELECT /* eligible_pit_input_gaps */
-            (SELECT count(DISTINCT ts_code) FROM eligible)::bigint AS eligible_count,
-            (SELECT count(DISTINCT ts_code) FROM missing)::bigint AS eligible_missing,
+            (SELECT count(*) FROM classified WHERE insufficient IS NOT TRUE) AS eligible_count,
+            (SELECT count(*) FROM classified WHERE insufficient) AS insufficient_core,
+            (SELECT count(*) FROM classified WHERE (usable OR insufficient) IS NOT TRUE) AS eligible_missing,
             count(DISTINCT ts_code) FILTER (WHERE missing_master)::bigint AS missing_master,
             count(DISTINCT ts_code) FILTER (WHERE delisted)::bigint AS delisted,
             count(DISTINCT ts_code) FILTER (WHERE not_yet_listed)::bigint AS not_yet_listed,
