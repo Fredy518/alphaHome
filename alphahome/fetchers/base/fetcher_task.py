@@ -767,6 +767,9 @@ class FetcherTask(BaseTask, ABC):
             nonlocal empty_batches
             if pending:
                 await asyncio.gather(*pending)
+                # All dispatched tasks now belong to this settlement, including
+                # empty batches. Do not feed them back into the next wait.
+                pending.clear()
             for idx, result in completed_fetches.items():
                 if not result.get("success"):
                     failed_batches.append(result)

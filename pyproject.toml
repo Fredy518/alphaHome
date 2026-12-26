@@ -52,6 +52,7 @@ exclude = ["alphahome.fetchers.sources.wind.build*", "alphahome.fetchers.sources
 
 [tool.setuptools.package-data]
 "alphahome.pit" = ["database/*.sql", "database/migrations/*.sql"]
+"alphahome.factors" = ["database/*.sql"]
 "*" = ["cards/*.yaml"]
 "alphahome.fetchers.sources.wind.wind_excel" = ["*.ps1", "catalog.json"]
 "alphahome.curation.offfund" = ["config/**/*.json", "schema.sql"]

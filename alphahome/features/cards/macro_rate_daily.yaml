@@ -1,8 +1,8 @@
 # 入库卡片：宏观利率特征（日频）
 
 name: macro_rate_daily
-version: "1.0"
-status: pending  # pending / approved / deployed
+version: "1.1"
+status: deployed
 
 # 数据源
 sources:
@@ -51,6 +51,12 @@ outputs:
     - us_10y_pctl_5y: "美国 10y 5 年分位数"
     - cnus_spread_10y_pctl_1y: "中美利差 10y 1 年分位数"
     - cnus_spread_10y_pctl_3y: "中美利差 10y 3 年分位数"
+
+percentile_policy:
+  windows: {1y: 252, 3y: 756, 5y: 1260}
+  history: "对每条序列单独取当日之前最近 N 个有效观测，历史不足 N 个时留空。中美利差仅计算 1 年、3 年。"
+  current: "当日收益率缺失时对应分位留空。中美任一侧缺失时利差及其分位留空。"
+  rank: "历史值小于等于当日值的个数除以 N，真实新低保留 0。"
 
 # 部署建议（可选）
 deployment:

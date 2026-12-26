@@ -762,6 +762,16 @@ class FactorCoordinator:
                             )
                             status = "expected_no_data"
                             skipped += 1
+                        elif calc_date in self.repository.expected_no_data_dates(
+                            "factor_p", calc_date, calc_date
+                        ):
+                            deleted = 0
+                            status = "expected_no_data"
+                            self.governance.record_date(
+                                run_id, contract.task_name, calc_date, status,
+                                is_current=True, details={"reason": "confirmed_empty_p"},
+                            )
+                            skipped += 1
                         else:
                             status = "skipped_dependency_failed"
                             deleted = 0

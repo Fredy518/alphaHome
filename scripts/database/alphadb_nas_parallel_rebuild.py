@@ -784,6 +784,16 @@ def rename_database(cur, source, destination):
         sql.Identifier(source), sql.Identifier(destination)))
 
 
+def _allow_connections(cur, name, oid, enabled):
+    """Fence a template before draining sessions, and reopen only the same DB."""
+    cur.execute("SELECT datallowconn FROM pg_database WHERE datname=%s AND oid=%s", (name, oid))
+    row = cur.fetchone()
+    if not row or row[0] == enabled:
+        raise RuntimeError("原库身份或连接状态发生变化，拒绝修改")
+    cur.execute(sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS {}").format(
+        sql.Identifier(name), sql.Literal(enabled)))
+
+
 def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, settings,
                    pg_dump_bin, pg_restore_bin, dump_dir, reuse_meta):
     dbname = pg_options(nas_url)["dbname"]
@@ -819,6 +829,7 @@ def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, sett
     stage_oid = None
     switched = False
     paused = False
+    fenced = False
     try:
         meta = reuse_meta or verify_dump_matches_slot(local_url, dump_dir, slot)
         if reuse_meta:
@@ -829,6 +840,10 @@ def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, sett
             if old and old.enabled:
                 set_subscription(nas_url, sub, False)
                 paused = True
+            # The clone cannot include later writes to NAS-only tables. Block
+            # reconnects for the entire clone/restore/cutover interval.
+            _allow_connections(cur, dbname, old_oid, False)
+            fenced = True
             terminate_connections(cur, dbname)
             cur.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
                 sql.Identifier(stage), sql.Identifier(dbname)))
@@ -836,9 +851,6 @@ def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, sett
             _create_database_with_provider(cur, stage, settings["encoding"],
                                            settings["datlocale"] or settings["datcollate"], provider)
         stage_oid = database_oid(cur, stage)
-        if paused:
-            set_subscription(nas_url, sub, True)
-            paused = False
         restore_dump(pg_restore_bin=pg_restore_bin, dump_dir=dump_dir, nas_db_url=stage_url,
                      restore_jobs=args.restore_jobs, verbose=args.verbose)
         ensure_reuse_slot_exists(local_url, slot, meta["consistent_point"])
@@ -861,9 +873,14 @@ def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, sett
             candidate = inspect(stage)
             if not candidate or candidate.slot != slot or candidate.enabled:
                 raise RuntimeError("临时库未完成同步或绑定了错误的槽")
-            if database_oid(cur, dbname) != old_oid or inspect(dbname) != old:
+            expected_old = Binding(old.oid, old.slot, False) if paused else old
+            if database_oid(cur, dbname) != old_oid or inspect(dbname) != expected_old:
                 raise RuntimeError("原库或订阅已被其他进程更改")
-            if old and old.enabled:
+            if fenced:
+                cur.execute("SELECT datallowconn FROM pg_database WHERE oid=%s", (old_oid,))
+                if cur.fetchone() != (False,):
+                    raise RuntimeError("原库写入保护失效，拒绝切换")
+            if old and old.enabled and not paused:
                 set_subscription(nas_url, sub, False)
                 paused = True
             if old_oid:
@@ -890,6 +907,9 @@ def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, sett
             prior = inspect(backup)
             if old and (not prior or prior.oid != old.oid or prior.slot != old.slot):
                 raise RuntimeError("旧订阅绑定发生变化，保留旧库")
+            if fenced:
+                _allow_connections(cur, backup, old_oid, True)
+                fenced = False
             retire_database(cur, replace_database_in_url(nas_url, backup), old_oid, sub)
         if old and old.slot != slot:
             drop_slot_if_exists(local_url, old.slot, wait_seconds=5.0)
@@ -899,6 +919,8 @@ def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, sett
         if switched or (stage_oid and database_oid(cur, dbname) == stage_oid):
             LOGGER.error("切换后异常，检查新库、旧库 %s 及复制槽，禁止盲目重试", backup)
             raise
+        if fenced and database_oid(cur, dbname) == old_oid:
+            _allow_connections(cur, dbname, old_oid, True)
         if paused and database_oid(cur, dbname) == old_oid:
             set_subscription(nas_url, sub, True)
         if stage_oid:

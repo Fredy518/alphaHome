@@ -1024,3 +1024,46 @@ async def test_stream_verification_never_uses_setup_commit_or_partial_write():
         )
         assert verdict == "ambiguous"
     db.fetch.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait_for_save", [True, False])
+async def test_stream_confirmed_commit_with_concurrent_empty_batch(wait_for_save):
+    import asyncio
+
+    saved = asyncio.Event()
+
+    class DB(_StreamingDB):
+        async def upsert(self, df, *args, **kwargs):
+            await super().upsert(df, *args, **kwargs)
+            saved.set()
+            raise TimeoutError("lost acknowledgement")
+
+        async def verify_saved_rows(self, *args, **kwargs):
+            return "committed"
+
+    class Task(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def get_batch_list(self, **kwargs):
+            return [1, 2]
+
+        async def fetch_batch(self, params, stop_event=None):
+            if params["batch"] == 2:
+                if wait_for_save:
+                    await asyncio.wait_for(saved.wait(), timeout=2)
+                return pd.DataFrame()
+            return await super().fetch_batch(params, stop_event)
+
+    db = DB()
+    task = Task(db_connection=db, update_type=UpdateTypes.SMART, task_config={
+        "stream_batches": True, "stream_update_types": ["smart"], "concurrent_limit": 2,
+        "stream_save_batch_size": 1, "continue_on_stream_batch_failure": True,
+    })
+    result = await task.execute()
+    assert result["status"] == "success"
+    assert result["commit_state"] == "committed"
+    assert result["empty_batches"] == result["saved_batches"] == len(db.saved_chunks) == 1
+    assert result["failed_batches"] == 0
+    assert not task._stream_retry_state

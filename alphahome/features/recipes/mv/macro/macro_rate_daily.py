@@ -37,6 +37,12 @@ class MacroRateDailyMV(BaseFeatureView):
         "akshare.macro_bond_rate",
     ]
     refresh_strategy = "full"
+    # PostgreSQL 保留这三个关联条件，旧视图缺少任意一个时须显式迁移。
+    required_definition_marker = "c.cn_10y IS NOT NULL"
+    required_definition_fragments = (
+        "c.us_10y IS NOT NULL",
+        "c.cnus_spread_10y IS NOT NULL",
+    )
 
     create_sql = """
         CREATE MATERIALIZED VIEW features.mv_macro_rate_daily AS
@@ -126,7 +132,8 @@ class MacroRateDailyMV(BaseFeatureView):
             cnus_spread_10y_chg_20d,
             cn_term_spread_10y2y_chg_20d,
             us_term_spread_10y2y_chg_20d,
-            -- 历史分位数（使用过去窗口观测，避免前视；percent_rank 不支持滚动 frame）
+            -- 各序列只使用当日之前的有效观测。下方按当期值关联历史统计，
+            -- 单边休市时保留日期并将缺测序列的分位置空，真实新低仍为 0。
             CASE WHEN cn_hist.cnt_1y >= 252 THEN cn_hist.le_cnt_1y::FLOAT / NULLIF(cn_hist.cnt_1y, 0) ELSE NULL END AS cn_10y_pctl_1y,
             CASE WHEN cn_hist.cnt_3y >= 756 THEN cn_hist.le_cnt_3y::FLOAT / NULLIF(cn_hist.cnt_3y, 0) ELSE NULL END AS cn_10y_pctl_3y,
             CASE WHEN cn_hist.cnt_5y >= 1260 THEN cn_hist.le_cnt_5y::FLOAT / NULLIF(cn_hist.cnt_5y, 0) ELSE NULL END AS cn_10y_pctl_5y,
@@ -158,7 +165,7 @@ class MacroRateDailyMV(BaseFeatureView):
                 ORDER BY trade_date DESC
                 LIMIT 1260
             ) t
-        ) cn_hist ON TRUE
+        ) cn_hist ON c.cn_10y IS NOT NULL
         LEFT JOIN LATERAL (
             SELECT
                 COUNT(*) FILTER (WHERE t.rn <= 252) AS cnt_1y,
@@ -177,7 +184,7 @@ class MacroRateDailyMV(BaseFeatureView):
                 ORDER BY trade_date DESC
                 LIMIT 1260
             ) t
-        ) us_hist ON TRUE
+        ) us_hist ON c.us_10y IS NOT NULL
         LEFT JOIN LATERAL (
             SELECT
                 COUNT(*) FILTER (WHERE t.rn <= 252) AS cnt_1y,
@@ -194,7 +201,7 @@ class MacroRateDailyMV(BaseFeatureView):
                 ORDER BY trade_date DESC
                 LIMIT 756
             ) t
-        ) sp_hist ON TRUE
+        ) sp_hist ON c.cnus_spread_10y IS NOT NULL
         ORDER BY trade_date
         WITH NO DATA
     """

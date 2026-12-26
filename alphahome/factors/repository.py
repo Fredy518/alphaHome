@@ -145,8 +145,23 @@ class FactorRepository:
         expected = FactorDatePolicy.fridays(start_date, end_date)
         existing = self.existing_dates(contract, start_date, end_date)
         expected_no_data = self.expected_no_data_dates(
-            contract.task_name, start_date, end_date
+            "factor_p" if contract.task_name == "factor_g" else contract.task_name,
+            start_date, end_date
         )
+        if contract.task_name == "factor_g" and self.relation_exists("factors.factor_run_date"):
+            # A deleted P row cannot advance its updated_at watermark. Use the
+            # empty receipt to invalidate later G windows until rebuilt.
+            stale = self.db.fetch_sync(
+                """SELECT DISTINCT g.calc_date FROM factors.factor_run_date g
+                   JOIN factors.factor_run_date p
+                     ON p.calc_date BETWEEN g.calc_date - %s AND g.calc_date
+                    AND p.task_name='factor_p' AND p.is_current
+                    AND p.status='expected_no_data' AND p.created_at>g.created_at
+                   WHERE g.task_name='factor_g' AND g.is_current
+                     AND g.calc_date BETWEEN %s AND %s""",
+                (contract.history_lookback_days, start_date, end_date),
+            )
+            existing = set(existing).difference(row["calc_date"] for row in stale)
         return [
             value
             for value in expected
@@ -381,8 +396,11 @@ class FactorRepository:
         if contract.task_name == "factor_g":
             p_planned = set(dependency_plans.get("factor_p") or ())
             if self.relation_exists("factors.p_factor"):
+                empty = self.expected_no_data_dates(
+                    "factor_p", min(planned_dates, default=cutoff_date), cutoff_date
+                )
                 for calc_date in planned_dates:
-                    if calc_date in p_planned:
+                    if calc_date in p_planned or calc_date in empty:
                         continue
                     exists = self.db.fetch_val_sync(
                         "SELECT EXISTS(SELECT 1 FROM factors.p_factor WHERE calc_date = %s)",

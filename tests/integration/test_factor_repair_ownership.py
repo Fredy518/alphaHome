@@ -218,3 +218,41 @@ def test_session_repair_lock_blocks_normal_snapshot_writer(database, isolated_da
             assert not future.done()
         future.result(timeout=5)
     assert state(database)[0] == 95
+
+
+def test_empty_p_invalidates_g_and_schedules_later_window_atomically(database):
+    from datetime import timedelta
+    from alphahome.factors.repository import FactorRepository
+    from alphahome.factors.tasks.pg import GFactorTask
+
+    db = database
+    governance = FactorGovernanceStore(db)
+    writer = FactorSnapshotWriter(db)
+    old = governance.start_run(["factor_p", "factor_g"], "full", DAY)
+    writer.write(_p_frame(score=50), "p", DAY, run_id=old, task_name="factor_p")
+    later = DAY + timedelta(days=7)
+    for d in (DAY, later):
+        db.execute_sync("INSERT INTO factors.g_factor(ts_code,calc_date) VALUES('000001.SZ',%s)", (d,))
+        governance.record_date(old, "factor_g", d, "success", input_count=1, output_count=1, is_current=True)
+    new = governance.start_run(["factor_p"], "full", DAY)
+    args = dict(run_id=new, task_name="factor_p")
+    db.execute_sync("""
+        CREATE FUNCTION factors.block_g_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'injected failure'; END $$;
+        CREATE TRIGGER fail_g BEFORE DELETE ON factors.g_factor
+        FOR EACH ROW EXECUTE FUNCTION factors.block_g_delete()
+    """)
+    with pytest.raises(Exception, match="injected failure"):
+        writer.clear_expected_no_data("p", DAY, **args)
+    assert db.fetch_val_sync("SELECT count(*) FROM factors.p_factor") == 1
+    assert db.fetch_val_sync("SELECT count(*) FROM factors.g_factor") == 2
+    db.execute_sync("DROP TRIGGER fail_g ON factors.g_factor")
+    assert writer.clear_expected_no_data("p", DAY, **args) == 1
+    assert not db.fetch_val_sync("SELECT count(*) FROM factors.g_factor WHERE calc_date=%s", (DAY,))
+    assert governance.current_dates_for_run(old, "factor_g") == {later}
+    repo = FactorRepository(db)
+    assert repo.missing_dates(GFactorTask.contract, DAY, later) == [later]
+    # Restoration of P makes the same date eligible again.
+    restored = governance.start_run(["factor_p"], "full", DAY)
+    writer.write(_p_frame(score=60), "p", DAY, run_id=restored, task_name="factor_p")
+    assert DAY in repo.missing_dates(GFactorTask.contract, DAY, later)

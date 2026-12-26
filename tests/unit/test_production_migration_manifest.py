@@ -61,3 +61,28 @@ def test_reject_broken_dependency_graph(key, message):
     registry = {"dependent": {"depends_on": [key]}}
     with pytest.raises(MigrationError, match=message):
         ordered(registry)
+
+
+def test_managed_shape_versions_follow_their_migration():
+    import json
+    import re
+
+    registry = load_registry()
+    root = Path(__file__).resolve().parents[2] / "scripts/production/migrations"
+    shapes = json.loads((root / "managed_shapes.json").read_text(encoding="utf8"))
+    assert set(shapes) == set(registry)
+    for name, versions in shapes.items():
+        item = registry[name]
+        assert set(item["creates"]) <= set(versions) <= set(item["creates"] + item["touches"])
+        assert all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in versions.values())
+
+
+def test_factor_maintenance_sql_is_declared_in_wheel():
+    import tomllib
+
+    from alphahome.factors.governance import DDL_PATH
+
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf8"))
+    patterns = project["tool"]["setuptools"]["package-data"]["alphahome.factors"]
+    assert any(DDL_PATH in (root / "alphahome/factors").glob(pattern) for pattern in patterns)

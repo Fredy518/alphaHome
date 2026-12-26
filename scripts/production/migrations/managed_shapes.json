@@ -1,0 +1,74 @@
+{
+  "tinysoft_financial_period": {},
+  "verified_issuer_balance": {
+    "pit.verified_issuer_balance": "7db07898f2ea4932253fafdc515478bcd792210cd9ff24903c25f8029c8034ff"
+  },
+  "fttm_january_quality": {},
+  "g_factor_quality": {
+    "factors.g_factor_quality": "9692321706dc72b37dcc648f3a35f5a30d9f2b4b1ec408c5999ac9b1eca71a98",
+    "factors.g_factor_week_quality": "004eb464741abb0ac7f20b627da2bdfab23c8b3bc7b47de2d340caa97b0ebb07"
+  },
+  "issuer_valuation_monthly": {
+    "issuer.global_index_valuation_monthly": "671429c3aed7020c568a915906914f3538d949c48d8a68eaccb87611404159c0",
+    "issuer.valuation_attempt": "2e0ff0772a20cce686809280058e37e343d6aa7d52ced4af769ca2bf9fc18bc2",
+    "rawdata.global_index_valuation_monthly": "498bfa7f4f08f19adaca4ce3e73bfd4cfcef6750bf11370b5c049b8a14a81903"
+  },
+  "wind_p0": {
+    "rawdata.p0_definition": "d41c4d0089853c7fa5b4df3a83e410d859b04db1c63526606e1199ba45e69669",
+    "rawdata.p0_observation": "c0e2966a3e7d66ed1e9007c35c1f7f73f919a4ec01e89ca9aa50455a4c6c48ba",
+    "wind.p0_coverage": "3cbaac670d5c88c501f643670acdbd790cd210c6578720bf7729ddbb5888394b",
+    "wind.p0_credit_spread_bp": "a9b029bc2f8a1065a2506d6fbf0f1af4cb8cb2415bb14e3d4e57b0cdfe26accf",
+    "wind.p0_definition": "478377600c34bd2d1785a5cfc0c0fe3b5681eff7080066d416d3fcf74b7a223e",
+    "wind.p0_issuer_check": "f0e448c1b68170a1d84b426846bd1d3665c91cd9b66abee5c097a44072a5083c",
+    "wind.p0_macro_vintages": "3cefd06389ab5db1d270dc6a72278e7a1ef8d83125e6667842040343c4bd1141",
+    "wind.p0_observation": "e4a735aba1b3b41451b4ed777ecf5a56b9197d9a7793465da3bc97718f8e6314",
+    "wind.p0_request": "6884473aa2a77556083252592120616bcd41fa22e9beb750afbd2eb9173c3115"
+  },
+  "wind_p0_dictionary": {},
+  "wind_index_ftm": {
+    "wind.index_ftm_monthly": "ac3c3b85bef2b1513e0d9e1dc8e96fa5025d0abddbe96ea13222836b397a582b",
+    "wind.index_ftm_monthly_request": "190f29b7b69901461fab9ec153cc1f99b53fd8827e798322a11c801fa2e6afb0"
+  },
+  "wind_index_ftm_scope": {
+    "wind.index_ftm_coverage": "66de9a5a4d0b6d34c3c9775647b84c1123cd9117577369632abc7029a28698e6",
+    "wind.index_ftm_monthly": "3c235524befe41757ba26d451789e96283a87c7d7c3019a14fa71327839be635",
+    "wind.index_ftm_monthly_request": "109d4390e44448199c46513f4dcb0774a61c5a72fe754361ec17906a726015dd",
+    "wind.index_ftm_universe": "97d1207b7968c7fcb5833a4e349e69ce1e47c72318ef57b7dca5ac1db013d33a"
+  },
+  "wind_index_ftm_coverage": {
+    "wind.index_ftm_universe": "c988721d648c515ae459b8f28887fc3baa43603b13f362010c945cf511dfaf72"
+  },
+  "wind_index_ftm_mapping": {
+    "rawdata.index_ftm_monthly": "cd699dde34d1c447e880cf524345028acfc7e2c13578585d9b2abe9ddbdedb7f"
+  },
+  "wind_shared_history": {
+    "rawdata.p1_definition": "eb3980edb783feca4721b7b5a37a2606e976d8fb26fe9b4829667264a29d565d",
+    "rawdata.p1_observation": "b1f83844266f1d0a94d351efa093ca33fb86c5ac3168e49448326fc8b298dc6d",
+    "wind.p0_macro_comparable": "895f54354b37b4ca2b542f29c4f68d6a313dea1e8a9fe9469468c445e5d028ef",
+    "wind.p0_observation": "f229a2123d32f3038bb017701a97e0442b9591a987fb932b3527f30dfa85969b",
+    "wind.p0_request": "06d7f299d57628fd96d51fedd1628be9dd4ecd4df9989db3f47d242872101615",
+    "wind.p1_definition": "077d8564364408d5f3e250608dc76e8cf2f2108baf5edeb87c9a11f9a4b6834e",
+    "wind.p1_observation": "f6b92a83866268d7ee096093e688262337694046b0ee82f9311690acb6622798",
+    "wind.shared_archive": "450c8ccb037b8fb9334b5215bce0f0c0eb8d9e54be02b70c659977be05253b51",
+    "wind.shared_coverage": "1b7a85d1f6a136a8f7deb143c8bdf4521eca7b005d9d7c740c5b2b722417d582",
+    "wind.shared_review": "56913a6a9aea025f3bea86f8c1ecda27faef6a0a9b4485655e7276fba8a1e540"
+  },
+  "wind_monthly_history": {
+    "wind.monthly_history": "f800525fecca40c886802c9d0edb4dfc917e54e010869bf66492bf68a52e396f"
+  },
+  "wind_global_valuation": {
+    "wind.p0_definition": "d9c98a218a0a6bb34fd1aa698e1598bfd7cef89b4602cce07eb4460533e56f00",
+    "wind.p0_request": "d757b57bcbcd5847732b3b24764fd2885a47b96c085499560daaadad66021aea"
+  },
+  "wind_history_2010": {
+    "wind.p0_coverage": "bb1e87c986ead16963e6ec85b8dd1e67071e5955d0e9eeb506c83df1c396cbf6"
+  },
+  "credit_freight_monthly": {
+    "wind.credit_freight_monthly": "76e0c73725e4b5b1542e98be12fd5c76a54c23f1fba949b135507a6e79d4ab80",
+    "wind.p0_observation": "76864347dc769443d691fd398394a2341ecaae1c43a78e9a3e33e355b6974f61"
+  },
+  "pit_forecast_proxy_fields": {},
+  "issuer_attempt_outcome": {
+    "issuer.valuation_attempt": "595d2b9c2a550fa44b405110a9a2ab61e839808e3931378d67d011f33d3ad8d2"
+  }
+}

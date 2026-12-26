@@ -801,8 +801,30 @@ def test_rebuild_main_staged_cutover_reuse_and_ownership(monkeypatch):
         assert slots() == {"reuse_slot", "unrelated"}
         query(dst, "CREATE TABLE extra(id int primary key)")
         query(dst, "INSERT INTO extra VALUES (99)")
+        original_restore = rebuild.restore_dump
+        def reject_late_write(**kwargs):
+            original_restore(**kwargs)
+            with pytest.raises(psycopg2.OperationalError):
+                query(dst, "INSERT INTO extra VALUES (100)")
+            with pytest.raises(psycopg2.OperationalError):
+                query(dst, "UPDATE extra SET id=101 WHERE id=99")
+
+        def abort_after_clone(**kwargs):
+            with pytest.raises(psycopg2.OperationalError):
+                query(dst, "DELETE FROM extra")
+            raise RuntimeError("simulated post-clone failure")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(rebuild, "restore_dump", abort_after_clone)
+            with pytest.raises(RuntimeError, match="post-clone"):
+                invoke(Path(folder) / "abort-clone", "--preserve-nas-extra-objects")
+        assert subscription()[0][2] is True
+        assert query(dst, "SELECT id FROM extra") == [(99,)]
+        query(dst, "UPDATE extra SET id=99 WHERE id=99")
         for n in range(3):
-            assert invoke(Path(folder) / f"run{n}", "--preserve-nas-extra-objects") == 0
+            with monkeypatch.context() as mp:
+                mp.setattr(rebuild, "restore_dump", reject_late_write)
+                assert invoke(Path(folder) / f"run{n}", "--preserve-nas-extra-objects") == 0
             assert query(dst, "SELECT id FROM extra") == [(99,)]
             assert query(dst, "SELECT id FROM sample ORDER BY id") == query(src, "SELECT id FROM sample ORDER BY id")
             assert slots() == {subscription()[0][1], "unrelated"}
@@ -845,3 +867,28 @@ def test_rebuild_main_staged_cutover_reuse_and_ownership(monkeypatch):
         wait_for_row(dst, n)
         assert query(dst, "SELECT * FROM sample ORDER BY id") == query(src, "SELECT * FROM sample ORDER BY id")
         assert query(dst, "SELECT datname FROM pg_database WHERE datname LIKE 'alphahome_rebuild_%'") == []
+
+        # A failed read-back after the rename must not destroy either database
+        # or drop the old recovery slot. Trigger only after promotion.
+        before_oid, before_slot, _ = subscription()[0]
+        read_binding = rebuild.binding
+
+        def fail_live_check(cur, name, *args):
+            actual = read_binding(cur, name, *args)
+            if name == target[2] and actual and actual.oid != before_oid:
+                return None
+            return actual
+
+        with monkeypatch.context() as mp:
+            mp.setattr(rebuild, "binding", fail_live_check)
+            mp.setattr(rebuild, "run_logical_sync", local_sync)
+            with pytest.raises(RuntimeError, match="切换后核验失败"):
+                invoke(Path(folder) / "check-failed", "--preserve-nas-extra-objects")
+        live_oid, live_slot, enabled = subscription()[0]
+        assert live_oid != before_oid and enabled and live_slot != before_slot
+        assert slots() == {live_slot, before_slot, "unrelated"}
+        assert query(dst, """
+            SELECT s.oid, s.subslotname, s.subenabled, d.datallowconn
+              FROM pg_database d JOIN pg_subscription s ON d.oid = s.subdbid
+             WHERE d.datname LIKE 'alphahome_rebuild_old_%'
+        """) == [(before_oid, before_slot, False, False)]

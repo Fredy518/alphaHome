@@ -1,12 +1,12 @@
 @echo off
-chcp 65001 > nul
-echo 🚀 P因子季度并行计算启动器
-echo.
-echo 默认配置:
-echo   - 年份范围: 2020-2024
-echo   - 工作进程数: 16
-echo.
-
-python scripts/production/factor_calculators/p_factor/start_parallel_p_factor_calculation_quarterly.py --start_year 2020 --end_year 2024 --workers 16
-
-pause
+setlocal
+set "START_YEAR=%~1"
+set "END_YEAR=%~2"
+set "WORKERS=%~3"
+if not defined START_YEAR set "START_YEAR=2020"
+if not defined END_YEAR set "END_YEAR=2024"
+if not defined WORKERS set "WORKERS=16"
+set "PYTHON=python"
+if exist "%~dp0..\..\..\..\.venv\Scripts\python.exe" set "PYTHON=%~dp0..\..\..\..\.venv\Scripts\python.exe"
+"%PYTHON%" "%~dp0start_parallel_p_factor_calculation_quarterly.py" --start_year "%START_YEAR%" --end_year "%END_YEAR%" --workers "%WORKERS%"
+exit /b %errorlevel%

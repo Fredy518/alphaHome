@@ -6,6 +6,10 @@ publisher/subscriber 复制不是现行生产拓扑。NAS 没有订阅，本机�
 或 `sync-now`。** 本文保留为历史设计记录；现行迁移边界与验证见
 `docs/architecture/nas-stage2-rehearsal-20260925.md`。
 
+### 旧工具的维护窗口
+
+`alphadb_nas_parallel_rebuild.py --preserve-nas-extra-objects` 在模板复制前暂停原订阅，禁止旧库新连接并清退旧会话。直到恢复、同步和切换完成，原库都不能接受业务写入。应预留完整停机窗口。切换前失败会对照 OID 恢复原库连接和原先开启的订阅。若切换后核验失败，或客户端在提交时断开，先从管理库核实新旧库 OID、连接状态、订阅和槽绑定，再处理保留的旧库。不要按名称直接删除或自动重跑。
+
 以下是历史脚本入口，仅用于理解旧方案：
 
 ```bash

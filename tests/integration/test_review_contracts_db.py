@@ -19,6 +19,7 @@ from alphahome.features.recipes.mv.index.index_features_daily import (
 from alphahome.features.recipes.mv.macro.macro_liquidity_monthly import (
     MacroLiquidityMonthlyMV,
 )
+from alphahome.features.recipes.mv.macro.macro_rate_daily import MacroRateDailyMV
 from alphahome.features.recipes.mv.market.etf_flow_daily import ETFFlowDailyMV
 from alphahome.features.recipes.mv.stock.stock_analyst_coverage import (
     StockAnalystCoverageMV,
@@ -187,6 +188,52 @@ def test_macro_missing_month_never_shifts_base(db):
     q.execute("""SELECT sf_stock_yoy::float,sf_pulse FROM features.mv_macro_liquidity_monthly
         WHERE month IN ('202602','202606') ORDER BY month""")
     assert q.fetchall() == [(pytest.approx(100 / 3), None), (None, None)]
+
+
+def test_macro_rate_upgrade_ranks_only_observed_rates_against_prior_quotes(db):
+    conn, q = db
+    # Equal quotes through day 1260 make each exact warm-up boundary observable.
+    # The next three dates have CN only, US only, and no 10y quote on either side.
+    q.execute("""
+        CREATE TABLE akshare.macro_bond_rate(date date, country text, term text, yield numeric);
+        INSERT INTO akshare.macro_bond_rate
+        SELECT DATE '2020-01-01' + d, country, '10y', rate
+        FROM generate_series(0, 1260) AS d
+        CROSS JOIN (VALUES ('CN', 3), ('US', 4)) AS rates(country, rate);
+        INSERT INTO akshare.macro_bond_rate
+        SELECT DATE '2020-01-01' + d, country, term, rate
+        FROM (VALUES (1261, 'CN', '10y', 3), (1262, 'US', '10y', 4),
+                     (1263, 'CN', '2y', 1),
+                     (1264, 'CN', '10y', 0), (1264, 'US', '10y', 2),
+                     (1265, 'CN', '10y', 0), (1265, 'US', '10y', 2),
+                     (1266, 'CN', '10y', 3), (1266, 'US', '10y', 3))
+        AS quotes(d, country, term, rate)
+    """)
+    upgrade(conn, q, MacroRateDailyMV())
+
+    with conn.cursor(cursor_factory=RealDictCursor) as cursor:
+        cursor.execute("SELECT * FROM features.mv_macro_rate_daily ORDER BY trade_date")
+        rows = cursor.fetchall()
+    assert len(rows) == 1267
+    for field, windows, missing_days in (
+        ("cn_10y", (1, 3, 5), (1262, 1263)),
+        ("us_10y", (1, 3, 5), (1261, 1263)),
+        ("cnus_spread_10y", (1, 3), (1261, 1262, 1263)),
+    ):
+        for years in windows:
+            n = 252 * years
+            column = f"{field}_pctl_{years}y"
+            assert rows[n - 1][column] is None, column
+            assert rows[n][column] == 1, column
+            for day in (1261, 1262, 1263):
+                assert rows[day][column] == (None if day in missing_days else 1), column
+            # A new low is a real zero. Only the second tied low has a prior match.
+            assert rows[1264][column] == 0, column
+            assert rows[1265][column] == pytest.approx(1 / n), column
+    assert rows[1264]["cn_10y"] == 0
+    assert rows[1266]["cnus_spread_10y"] == 0
+    assert rows[1266]["cnus_spread_10y_pctl_1y"] == 1
+    assert rows[1266]["cnus_spread_10y_pctl_3y"] == 1
 
 
 def test_missing_yield_differs_from_zero_and_quotes_cannot_look_ahead(db):

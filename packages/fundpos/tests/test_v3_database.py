@@ -424,3 +424,22 @@ def test_fixed_income_preflight_rejects_empty_missing_product_and_missing_primar
     )
     with pytest.raises(DataUnavailable, match="primary"):
         db.preflight_run(nan_prim)
+
+
+def test_financing_scenario_vector_and_counts_are_checked_against_estimate():
+    from fundpos.database import SCENARIO_ASSETS
+
+    identity = dict(master_code="F", fund_code="F", valuation_date="2024-06-28")
+    estimate = dict(**identity, status="ok", primary_scenario="no_financing", model_cash=1.0,
+                    scenario_count=2, stock_weight=0.0, convertible_bond=0.0)
+    estimates = pd.DataFrame([estimate])
+    amounts = dict.fromkeys(SCENARIO_ASSETS, 0.0)
+    amounts.update(cash=1.0, non_equity=1.0, gross_assets=1.0)
+    scenarios = pd.DataFrame([dict(**identity, **amounts, scenario=name)
+                              for name in ("no_financing", "contract_upper")])
+    assert len(_scenario_exposure_records(scenarios, estimates)) == 2 * len(amounts)
+    for bad in (scenarios.iloc[:1], scenarios.drop(columns="hk"),
+                scenarios.assign(scenario=["no_financing", "other"]),
+                scenarios.assign(cash=[0.9, 1.0])):
+        with pytest.raises(DataUnavailable):
+            _scenario_exposure_records(bad, estimates)

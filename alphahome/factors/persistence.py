@@ -191,6 +191,15 @@ class FactorSnapshotWriter:
                     "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
                     (task_name or f"factor_{factor_type}", target_date.isoformat()),
                 )
+                if factor_type == "g" and run_id is not None:
+                    # A calculation may have started before P was withdrawn.
+                    cursor.execute(
+                        """SELECT EXISTS (SELECT 1 FROM factors.factor_run_date
+                           WHERE task_name='factor_p' AND calc_date=%s AND is_current
+                             AND status='expected_no_data')""", (target_date,),
+                    )
+                    if cursor.fetchone()[0]:
+                        raise ValueError("Cannot publish G after its P snapshot was withdrawn")
                 cursor.execute(
                     f"CREATE TEMP TABLE {stage} "
                     f"(LIKE factors.{table} INCLUDING DEFAULTS) ON COMMIT DROP"
@@ -256,7 +265,7 @@ class FactorSnapshotWriter:
         task_name: str,
         details: Optional[Mapping[str, Any]] = None,
     ) -> int:
-        """Atomically remove a stale P date and record evidenced empty eligibility."""
+        """Remove P and its dependent G snapshot under the same date locks."""
         factor_type = factor_type.lower()
         if factor_type != "p":
             raise ValueError("expected_no_data清空仅适用于P因子")
@@ -274,6 +283,22 @@ class FactorSnapshotWriter:
                     (target_date,),
                 )
                 deleted = int(cursor.rowcount)
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext('factor_g'),hashtext(%s))",
+                    (target_date.isoformat(),),
+                )
+                cursor.execute("SELECT to_regclass('factors.g_factor')")
+                removed_g = 0
+                if cursor.fetchone()[0] is not None:
+                    cursor.execute(
+                        "DELETE FROM factors.g_factor WHERE calc_date=%s", (target_date,)
+                    )
+                    removed_g = int(cursor.rowcount)
+                cursor.execute(
+                    """UPDATE factors.factor_run_date SET is_current=false
+                       WHERE task_name='factor_g' AND calc_date=%s AND is_current""",
+                    (target_date,),
+                )
                 FactorGovernanceStore.record_date_cursor(
                     cursor,
                     run_id,
@@ -284,7 +309,8 @@ class FactorSnapshotWriter:
                     output_count=0,
                     coverage_rate=1.0,
                     is_current=True,
-                    details={**dict(details or {}), "deleted_stale_rows": deleted},
+                    details={**dict(details or {}), "deleted_stale_rows": deleted,
+                             "deleted_dependent_g_rows": removed_g},
                 )
             connection.commit()
         except Exception:

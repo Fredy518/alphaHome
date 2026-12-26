@@ -242,6 +242,56 @@ def shape(q, relation):
     )
 
 
+def managed_shape(q, relation):
+    # These views project columns from external domains. The foundation DDL
+    # intentionally permits different source typmods, casts and extra G fields.
+    if relation in {
+        "factors.g_factor_quality", "wind.index_ftm_coverage",
+        "wind.monthly_history", "wind.p0_credit_spread_bp",
+    }:
+        q.execute("""
+            SELECT a.attname, t.typcategory FROM pg_attribute a
+            JOIN pg_class c ON c.oid=a.attrelid
+            JOIN pg_type t ON a.atttypid=t.oid
+            WHERE c.oid=to_regclass(%s) AND c.relkind='v' AND a.attnum>0
+                  AND NOT a.attisdropped ORDER BY a.attnum
+        """, (relation,))
+        columns = q.fetchall()
+        return fingerprint(columns[-7:] if relation == "factors.g_factor_quality" else columns)
+    return shape(q, relation)
+
+
+def structural_blockers(q, registry, steps, applied, catalog):
+    """Validate the last installed writer of each object, not historical data."""
+    active = {item["id"] for item in steps} & set(applied)
+    expected = {}
+    for item in ordered(registry):
+        name = item["id"]
+        if name not in applied:
+            continue
+        if name not in catalog or not set(item["creates"]) <= catalog[name].keys():
+            raise MigrationError(f"Missing structural contract for {name}")
+        expected.update(catalog[name])
+    blockers = []
+    for relation in sorted(managed_relations(steps) & expected.keys()):
+        if not exists(q, relation) or managed_shape(q, relation) != expected[relation]:
+            blockers.append(f"Recorded structure differs: {relation}")
+    # These two alterations are on source-domain tables. Check only the
+    # contract owned by this runner, not unrelated columns in the host table.
+    if "pit_forecast_proxy_fields" in active and not scalar(q, """
+        SELECT EXISTS (SELECT 1 FROM pg_attribute
+          WHERE attrelid=to_regclass('pit.pit_income_quarterly')
+            AND attname='forecast_proxy_fields' AND NOT attisdropped
+            AND format_type(atttypid,atttypmod)='character varying(32)')
+    """):
+        blockers.append("Recorded structure differs: pit.pit_income_quarterly.forecast_proxy_fields")
+    if "tinysoft_financial_period" in active and (
+        not exists(q, "tinysoft.fina_pit_ext") or not scalar(q, CHECKS["financial_key_done"])
+    ):
+        blockers.append("Recorded structure differs: tinysoft.fina_pit_ext primary key")
+    return blockers
+
+
 def check(q, item, phase):
     name = item[phase]
     if name and scalar(q, CHECKS[name]) is not True:
@@ -297,8 +347,10 @@ def index_scope_has_dates(q, scope_sql):
 
 def plan(q, registry, steps, target, *, reference=None):
     applied = registry_state(q, registry)
+    catalog = json.loads((ROOT / "managed_shapes.json").read_text(encoding="utf-8"))
     pending = [m for m in steps if m["id"] not in applied]
     blockers = prerequisites(q, steps)
+    blockers.extend(structural_blockers(q, registry, steps, applied, catalog))
     q.execute("""
         SELECT current_database(), pg_is_in_recovery(),
                current_setting('server_version_num')::integer / 10000, oid::text
@@ -349,6 +401,7 @@ def plan(q, registry, steps, target, *, reference=None):
         "database": database_name,
         "pg_major": server_major,
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "catalog_sha256": fingerprint(catalog),
         "mode": "adopt" if reference is not None else "apply",
         "status": "blocked" if blockers else "ready",
         "blockers": blockers,
@@ -440,6 +493,12 @@ def transact(conn, registry, targets, mode, target, *, expected=None, reference=
                     ),
                 )
                 completed.append(name)
+            catalog = json.loads((ROOT / "managed_shapes.json").read_text(encoding="utf-8"))
+            if fingerprint(catalog) != preview["catalog_sha256"]:
+                raise MigrationError("Managed structural contract changed")
+            issues = structural_blockers(q, registry, steps, registry_state(q, registry), catalog)
+            if issues:
+                raise MigrationError("; ".join(issues))
             return {**preview, "status": "success", "completed": completed}
 
 

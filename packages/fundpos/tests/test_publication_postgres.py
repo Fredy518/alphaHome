@@ -311,7 +311,8 @@ def _prepare_fixed_income_run(
             "primary_scenario": primary_scenario,
             **dict.fromkeys(FIXED_INCOME_OUTPUTS, 0.0),
         }
-        row["cash"] = 1.0
+        row["cash"] = 0.8
+        row["stock_weight"] = 0.2
         rows.append(row)
     atomic_parquet(path / "estimates.parquet", pd.DataFrame(rows))
     aggregates = pd.read_parquet(path / "aggregates.parquet")
@@ -531,7 +532,7 @@ def test_revoke_fallback_enforces_scenario_gate_and_handles_concurrency(database
     family = "fixed_income_plus"
     val_id = "fi-fallback-approved"
 
-    # Prepare 4 runs: old_bad (0 scenarios in DB), mid_good, new_good, plus extra bad for concurrent test
+    # The oldest run loses its scenarios. The other three remain eligible.
     old_bad = _prepare_fixed_income_run(
         tmp_path / "fi-old-bad", db, "fi-old-bad", family=family, day="2024-10-01"
     )
@@ -612,8 +613,104 @@ def test_revoke_fallback_enforces_scenario_gate_and_handles_concurrency(database
         lambda: db.publish("fi-newer-good", val_id, key3),
         lambda: db.revoke(key3, "concurrent-revoke"),
     )
-    current = load(
-        db, "SELECT run_id FROM fundpos.publication WHERE publication_key=%s AND is_current", (key3,)
-    )
-    assert len(current) == 1 and current[0][0] in ("fi-mid-good", "fi-newer-good")
-    assert current[0][0] != "fi-old-bad"
+    # The first lock holder determines what the revoke sees. Check both
+    # serialized histories against the audit event and the final pointer.
+    events = load(db, """SELECT event_type, run_id FROM fundpos.publication_event
+                         WHERE publication_key=%s ORDER BY event_id""", (key3,))
+    assert events[0] == ("published", "fi-mid-good")
+    if events[1:] == [("published", "fi-newer-good"), ("revoked", "fi-newer-good")]:
+        expected, revoked = "fi-new-good", "fi-newer-good"
+    else:
+        assert events[1:] == [("revoked", "fi-new-good"), ("published", "fi-newer-good")]
+        expected, revoked = "fi-newer-good", "fi-new-good"
+    assert load(db, """SELECT run_id FROM fundpos.publication
+                       WHERE publication_key=%s AND is_current""", (key3,)) == [(expected,)]
+    assert load(db, """SELECT run_id FROM fundpos.publication
+                       WHERE publication_key=%s AND revoked_at IS NOT NULL""", (key3,)) == [(revoked,)]
+
+
+def test_run_dates_scenario_assets_and_revoked_key_scope(database, tmp_path):
+    from fundpos.errors import DataUnavailable
+
+    db = database
+    eq = prepare(tmp_path / "eq", db, "guard-eq", day="2025-02-07", formal=True)
+    groups = pd.read_parquet(eq / "aggregates.parquet")
+    wrong_day = groups.assign(valuation_date="2025-02-06")
+    for invalid in (
+        wrong_day,
+        groups.assign(valuation_date=None),
+        pd.concat([groups, wrong_day], ignore_index=True),
+    ):
+        atomic_parquet(eq / "aggregates.parquet", invalid)
+        with pytest.raises(DataUnavailable, match="Aggregate date"):
+            db.ingest_run(eq, commit=True)
+    atomic_parquet(eq / "aggregates.parquet", groups)
+    db.ingest_run(eq, commit=True)
+    other = prepare(tmp_path / "outside", db, "guard-other", day="2025-02-08", formal=True)
+    manifest_path = other / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    atomic_json(manifest_path, dict(manifest, scope_version="another-scope"))
+    db.ingest_run(other, commit=True)
+    fi = _prepare_fixed_income_run(tmp_path / "fi", db, "guard-fi", day="2025-02-10")
+    scenarios = pd.read_parquet(fi / "scenarios.parquet")
+    for invalid in (
+        scenarios.rename(columns={"cash": "comment_number"}),
+        scenarios.assign(fund_code="OTHER"),
+        scenarios.assign(cash=float("inf")),
+        scenarios.assign(cash=0.9),
+    ):
+        atomic_parquet(fi / "scenarios.parquet", invalid)
+        with pytest.raises(DataUnavailable):
+            db.ingest_run(fi, commit=True)
+    atomic_parquet(fi / "scenarios.parquet", scenarios)
+    db.ingest_run(fi, commit=True)
+    with db.connect() as conn:
+        conn.execute("""INSERT INTO fundpos.validation_result
+            (validation_id,model_version,phase,scope_version,truth_version,status,metrics,
+             evidence_sha256,final_holdout_opened)
+            SELECT run_id,model_version,'final',scope_version,'fixture','passed','{}','test',true
+            FROM fundpos.estimation_run WHERE run_id IN ('guard-eq','guard-fi','guard-other')""")
+
+    def bind_first(run_id):
+        try:
+            return db.publish(run_id, run_id, "first-binding")["status"]
+        except ProtocolError as exc:
+            assert "family or scope" in str(exc)
+            return "rejected"
+
+    attempts = concurrent(lambda: bind_first("guard-eq"), lambda: bind_first("guard-fi"))
+    assert sorted(attempts) == ["published", "rejected"]
+    assert load(db, """SELECT count(*), count(*) FILTER (WHERE is_current)
+                       FROM fundpos.publication WHERE publication_key='first-binding'""") == [(1, 1)]
+    db.publish("guard-eq", "guard-eq", "guard-key")
+    db.revoke("guard-key", "withdraw")
+    with pytest.raises(ProtocolError, match="family or scope"):
+        db.publish("guard-fi", "guard-fi", "guard-key")
+    with pytest.raises(ProtocolError, match="family or scope"):
+        db.publish("guard-other", "guard-other", "guard-key")
+    with db.connect() as conn:
+        conn.execute("UPDATE fundpos.group_estimate SET category='wrong' WHERE run_id='guard-eq'")
+    with pytest.raises(ProtocolError, match="aggregate date"):
+        db.publish("guard-eq", "guard-eq", "guard-group")
+    with db.connect() as conn:
+        conn.execute("""UPDATE fundpos.fund_scenario_exposure SET asset_code='comment_number'
+                        WHERE run_id='guard-fi' AND asset_code='cash'""")
+    with pytest.raises(ProtocolError, match="scenario"):
+        db.publish("guard-fi", "guard-fi", "guard-asset")
+    with db.connect() as conn:
+        conn.execute("""UPDATE fundpos.fund_scenario_exposure SET asset_code='cash',exposure=0.7
+                        WHERE run_id='guard-fi' AND asset_code='comment_number'""")
+    with pytest.raises(ProtocolError, match="Inconsistent primary"):
+        db.publish("guard-fi", "guard-fi", "guard-asset")
+    assert not load(db, "SELECT 1 FROM fundpos.publication WHERE publication_key LIKE %s AND is_current", ("guard-%",))
+    # Revalidate an older candidate even if its row count and primary flags still look valid.
+    with db.connect() as conn:
+        conn.execute("UPDATE fundpos.fund_scenario_exposure SET exposure=0.8 WHERE run_id='guard-fi' AND asset_code='cash'")
+    db.publish("guard-fi", "guard-fi", "guard-fallback")
+    newer = _prepare_fixed_income_run(tmp_path / "newer", db, "guard-newer", day="2025-02-11")
+    db.ingest_run(newer, commit=True)
+    db.publish("guard-newer", "guard-fi", "guard-fallback")
+    with db.connect() as conn:
+        conn.execute("UPDATE fundpos.fund_scenario_exposure SET exposure=0.9 WHERE run_id='guard-fi' AND asset_code='cash'")
+    db.revoke("guard-fallback", "invalid previous primary")
+    assert not load(db, "SELECT 1 FROM fundpos.publication WHERE publication_key='guard-fallback' AND is_current")

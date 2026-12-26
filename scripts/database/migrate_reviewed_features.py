@@ -24,6 +24,7 @@ REVIEWED = (
     "stock_analyst_coverage",
     "index_features_daily",
     "macro_liquidity_monthly",
+    "macro_rate_daily",
     "futures_features_daily",
 )
 

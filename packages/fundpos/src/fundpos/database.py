@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 from datetime import date, datetime
@@ -12,7 +13,7 @@ import pandas as pd
 import psycopg
 
 from .config import Settings
-from .constants import ASSETS, FIXED_INCOME_OUTPUTS
+from .constants import ASSETS, FIXED_INCOME_ASSETS, FIXED_INCOME_OUTPUTS
 from .data import DataBundle
 from .errors import DataUnavailable, ProtocolError
 from .storage import file_hash, frame_hash
@@ -117,6 +118,37 @@ def _exposure_quality(row, asset: str):
 
 FIXED_INCOME_FAMILIES = frozenset({"fixed_income_plus", "convertible_dominant"})
 COVERED_ESTIMATE_STATUSES = frozenset({"ok", "degraded"})
+SCENARIO_ASSETS = frozenset({
+    *FIXED_INCOME_ASSETS, *FIXED_INCOME_OUTPUTS,
+    "stock_weight", "a_stock_weight", "gross_assets", "non_equity",
+})
+
+
+def _validate_scenario(values, estimate, *, primary, code, count):
+    """Check the model's native vector, or an older compact scenario export."""
+    if not values or not SCENARIO_ASSETS.issuperset(values):
+        raise DataUnavailable("RUN_SCHEMA", "Missing or unknown primary scenario assets")
+    if not all(math.isfinite(v) for v in values.values()):
+        raise DataUnavailable("RUN_SCHEMA", "Non-finite scenario exposure")
+    # Modern runs persist the complete model vector even if the public cash,
+    # financing and ordinary bond estimates are deliberately suppressed.
+    declared = estimate.get("scenario_count")
+    if not _missing(declared) and not _same_value(declared, count):
+        raise DataUnavailable("RUN_SCHEMA", "Financing scenario count differs from estimate")
+    if "model_cash" in estimate or not _missing(declared):
+        if code not in {"no_financing", "last_disclosed", "last_disclosed_leverage",
+                        "estimated_financing", "contract_upper"}:
+            raise DataUnavailable("RUN_SCHEMA", "Unknown financing scenario")
+        if set(values) != SCENARIO_ASSETS:
+            raise DataUnavailable("RUN_SCHEMA", "Incomplete financing scenario vector")
+    elif not {"cash", "stock_weight", "convertible_bond"}.intersection(values):
+        raise DataUnavailable("RUN_SCHEMA", "Missing core scenario exposure")
+    if primary:
+        for asset, value in values.items():
+            for key in (asset, "model_" + asset):
+                reference = estimate.get(key)
+                if not _missing(reference) and not _same_value(value, reference, tolerance=1e-9):
+                    raise DataUnavailable("RUN_SCHEMA", f"Inconsistent primary scenario: {asset}")
 
 
 def _normalize_primary_scenario(value) -> str | None:
@@ -143,9 +175,10 @@ def _scenario_exposure_records(
                 "fixed-income runs require non-empty scenarios.parquet",
             )
         return []
+    by_product = {str(row["master_code"]): row for row in estimates.to_dict("records")}
     primary_by_product = {
-        str(row["master_code"]): _normalize_primary_scenario(row.get("primary_scenario"))
-        for row in estimates.to_dict("records")
+        key: _normalize_primary_scenario(row.get("primary_scenario"))
+        for key, row in by_product.items()
     }
     scenario_codes = {
         str(product_id): set(group["scenario"].astype(str))
@@ -188,21 +221,31 @@ def _scenario_exposure_records(
         "scenario",
     }
     records = []
+    if set(scenarios) - identity_columns - SCENARIO_ASSETS:
+        raise DataUnavailable("RUN_SCHEMA", "Unknown financing scenario asset")
     primary_products_with_exposures: set[str] = set()
     for row in scenarios.to_dict("records"):
         product_id = str(row["master_code"])
         scenario_code = str(row["scenario"])
+        if (product_id not in covered_products or _missing(row["fund_code"])
+                or str(row["fund_code"]) != str(by_product[product_id]["fund_code"])
+                or _missing(row["scenario"]) or not scenario_code.strip()):
+            raise DataUnavailable("RUN_SCHEMA", "Scenario product or representative share mismatch")
         is_primary = primary_by_product.get(product_id) == scenario_code
+        values = {}
         for asset_code, value in row.items():
-            if asset_code in identity_columns or _missing(value):
+            if asset_code in identity_columns:
                 continue
+            if _missing(value) or isinstance(value, bool):
+                raise DataUnavailable("RUN_SCHEMA", "Invalid primary or alternative scenario value")
             try:
                 exposure = float(value)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise DataUnavailable(
                     "RUN_SCHEMA",
                     f"Non-numeric scenario value: {scenario_code}/{asset_code}",
                 ) from exc
+            values[asset_code] = exposure
             if is_primary:
                 primary_products_with_exposures.add(product_id)
             records.append(
@@ -217,6 +260,8 @@ def _scenario_exposure_records(
                     "diagnostic_only": True,
                 }
             )
+        _validate_scenario(values, by_product[product_id], primary=is_primary,
+                           code=scenario_code, count=len(scenario_codes[product_id]))
     required_primary = covered_products if require_complete else set(scenario_codes)
     missing_primary_exposures = sorted(required_primary - primary_products_with_exposures)
     if missing_primary_exposures:
@@ -422,13 +467,16 @@ class FundposDatabase:
         required = {"fund_code", "master_code", "valuation_date", "status", "category"}
         if not required.issubset(estimates) or estimates.duplicated(["master_code", "valuation_date"]).any():
             raise DataUnavailable("RUN_SCHEMA", "Unique product/date estimates required")
-        if not estimates.valuation_date.eq(manifest["valuation_date"]).all():
+        if estimates.valuation_date.isna().any() or not estimates.valuation_date.eq(manifest["valuation_date"]).all():
             raise DataUnavailable("RUN_DATE_MISMATCH", manifest["valuation_date"])
         aggregate_keys = {"valuation_date", "category", "weighting", "status"}
         if not aggregate_keys.issubset(aggregates) or aggregates.duplicated(
             ["valuation_date", "category", "weighting"]
         ).any():
             raise DataUnavailable("RUN_SCHEMA", "Unique date/category/weighting groups required")
+        if (aggregates.valuation_date.isna().any()
+                or not aggregates.valuation_date.eq(manifest["valuation_date"]).all()):
+            raise DataUnavailable("RUN_DATE_MISMATCH", "Aggregate date differs from run valuation date")
         family = manifest.get("model_family", "equity")
         scenario_path = run / "scenarios.parquet"
         fixed_income = family in FIXED_INCOME_FAMILIES
@@ -459,9 +507,10 @@ class FundposDatabase:
                 "valuation_date",
                 "scenario",
             }
-            if not scenario_keys.issubset(scenarios) or scenarios.duplicated(
+            if (not scenario_keys.issubset(scenarios)
+                    or scenarios[list(scenario_keys)].isna().any().any() or scenarios.duplicated(
                 ["master_code", "valuation_date", "scenario"]
-            ).any():
+            ).any()):
                 raise DataUnavailable(
                     "RUN_SCHEMA", "Unique product/date/financing scenarios required"
                 )
@@ -1398,6 +1447,57 @@ class FundposDatabase:
         )
 
     @staticmethod
+    def _check_publication_scope(cursor, publication_key, run_id):
+        # Revocation removes the active pointer, not the identity of the key.
+        cursor.execute(
+            """SELECT EXISTS (
+                 SELECT 1 FROM fundpos.publication p
+                 JOIN fundpos.estimation_run h USING (run_id)
+                 JOIN fundpos.estimation_run c ON c.run_id=%s
+                 WHERE p.publication_key=%s AND
+                   (h.model_family,h.scope_version) IS DISTINCT FROM (c.model_family,c.scope_version)
+               )""",
+            (run_id, publication_key),
+        )
+        if cursor.fetchone()[0]:
+            raise ProtocolError("Publication key belongs to a different model family or scope")
+
+    @staticmethod
+    def _check_stored_scenarios(cursor, run_id):
+        cursor.execute(
+            """WITH estimates AS (
+                  SELECT product_id, valuation_date, jsonb_object_agg(asset_code, exposure) AS assets
+                  FROM fundpos.fund_exposure WHERE run_id=%s AND denominator='fund_nav'
+                  GROUP BY product_id, valuation_date
+               ), scenarios AS (
+                  SELECT product_id,valuation_date,scenario_code,
+                         bool_and(denominator='fund_nav' AND diagnostic_only
+                                  AND exposure::text NOT IN ('NaN','Infinity','-Infinity')) AS valid,
+                         bool_or(is_primary) AS any_primary, bool_and(is_primary) AS all_primary,
+                         jsonb_object_agg(asset_code,exposure) AS assets
+                  FROM fundpos.fund_scenario_exposure WHERE run_id=%s
+                  GROUP BY product_id,valuation_date,scenario_code
+               )
+               SELECT f.product_id,f.status,f.valuation_date=r.valuation_date,
+                      f.diagnostics, f.stock_weight,e.assets,s.scenario_code,s.valid,
+                      s.any_primary,s.all_primary,s.assets,count(*) OVER (PARTITION BY f.product_id)
+               FROM fundpos.fund_estimate f JOIN fundpos.estimation_run r USING (run_id)
+               JOIN scenarios s ON (s.product_id,s.valuation_date)=(f.product_id,f.valuation_date)
+               LEFT JOIN estimates e ON (e.product_id,e.valuation_date)=(f.product_id,f.valuation_date)
+               WHERE f.run_id=%s""",
+            (run_id, run_id, run_id),
+        )
+        for (product, status, dated, diag, stock, funds, code, valid,
+             any_primary, all_primary, values, count) in cursor:
+            primary = _normalize_primary_scenario((diag or {}).get("primary_scenario"))
+            if (not valid or not dated or status not in COVERED_ESTIMATE_STATUSES
+                    or not code.strip() or not primary or not funds
+                    or any_primary != all_primary or all_primary != (code == primary)):
+                raise DataUnavailable("RUN_SCHEMA", f"Invalid primary scenario evidence for {product}")
+            _validate_scenario(values, {**diag, **funds, "stock_weight": stock},
+                               primary=all_primary, code=code, count=count)
+
+    @staticmethod
     def _evaluate_publication_candidate(
         cursor, run_id: str, validation_id: str
     ) -> dict:
@@ -1406,7 +1506,10 @@ class FundposDatabase:
                 EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id)
                 AND NOT EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id AND g.status<>'complete'),
                 v.metrics->'acceptance_override',
-                r.model_family
+                r.model_family, NOT EXISTS (
+                    SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id
+                    AND g.group_key IS DISTINCT FROM to_char(r.valuation_date,'YYYY-MM-DD') || ':' || g.category
+                )
                 FROM fundpos.estimation_run r JOIN fundpos.validation_result v ON v.model_version=r.model_version
                 WHERE r.run_id=%s AND v.validation_id=%s AND v.scope_version=r.scope_version""",
             (run_id, validation_id),
@@ -1448,6 +1551,8 @@ class FundposDatabase:
                     "or an explicit project-owner exception"
                 ),
             }
+        if not row[7]:
+            return {"eligible": False, "approval_mode": None, "reason": "Invalid aggregate date or category"}
         model_family = row[6]
         approval_mode = "project_owner_exception" if exception_approval else "standard"
         if model_family in FIXED_INCOME_FAMILIES:
@@ -1486,11 +1591,16 @@ class FundposDatabase:
                     "approval_mode": None,
                     "reason": "Fixed-income formal publication is missing primary scenario exposures",
                 }
+            try:
+                FundposDatabase._check_stored_scenarios(cursor, run_id)
+            except DataUnavailable as exc:
+                return {"eligible": False, "approval_mode": None, "reason": str(exc)}
         return {"eligible": True, "approval_mode": approval_mode, "reason": None}
 
     def publish(self, run_id: str, validation_id: str, publication_key: str):
         with self.connect() as connection, connection.transaction(), connection.cursor() as cursor:
             self._lock_publication(cursor, publication_key)
+            self._check_publication_scope(cursor, publication_key, run_id)
             check = self._evaluate_publication_candidate(cursor, run_id, validation_id)
             if not check["eligible"]:
                 raise ProtocolError(check["reason"])
@@ -1592,6 +1702,7 @@ class FundposDatabase:
                 (publication_key,),
             )
             for cand_pub_id, cand_run_id, cand_validation_id in cursor.fetchall():
+                self._check_publication_scope(cursor, publication_key, cand_run_id)
                 check = self._evaluate_publication_candidate(
                     cursor, cand_run_id, cand_validation_id
                 )

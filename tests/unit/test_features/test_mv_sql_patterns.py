@@ -124,6 +124,20 @@ class TestExcludeTodayPatterns:
 class TestRollingWindowPatterns:
     """滚动窗口计算模式测试"""
 
+    @pytest.mark.parametrize("field", ["cn_10y", "us_10y", "cnus_spread_10y"])
+    def test_macro_rate_daily_rejects_partial_percentile_upgrade(self, field):
+        """只要一个序列仍沿用旧定义，普通刷新就应提示迁移。"""
+        from alphahome.features.recipes.mv import MacroRateDailyMV
+        from alphahome.features.storage.definition_drift import definition_drift
+        from scripts.database.migrate_reviewed_features import REVIEWED
+
+        recipe = MacroRateDailyMV()
+        assert recipe.name in REVIEWED
+        sql = recipe.get_create_sql()
+        assert definition_drift(recipe, sql, None) is None
+        stale = sql.replace(f"c.{field} IS NOT NULL", "TRUE")
+        assert definition_drift(recipe, stale, None).startswith("migration_required:")
+
     def test_macro_rate_daily_rolling_window(self):
         """macro_rate_daily: 滚动统计窗口正确性"""
         from alphahome.features.recipes.mv import MacroRateDailyMV

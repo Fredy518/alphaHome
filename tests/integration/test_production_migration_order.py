@@ -186,6 +186,22 @@ def test_clean_install_and_repeat(database, monkeypatch):
             == ledger
         )
         assert operate(url, observer, registry, "export") == before
+        for ddl, relation in (
+            ("ALTER TABLE pit.pit_income_quarterly DROP COLUMN forecast_proxy_fields", "pit.pit_income_quarterly"),
+            ("ALTER TABLE pit.pit_income_quarterly ALTER COLUMN forecast_proxy_fields TYPE text", "pit.pit_income_quarterly"),
+            ("ALTER TABLE issuer.valuation_attempt DROP COLUMN outcome", "issuer.valuation_attempt"),
+            ("ALTER TABLE issuer.valuation_attempt DROP CONSTRAINT valuation_attempt_outcome_check", "issuer.valuation_attempt"),
+        ):
+            with observer.cursor() as q:
+                q.execute(ddl)
+                drift = migrate.plan(q, registry, migrate.ordered(registry), target_fingerprint(url))
+                assert drift["status"] == "blocked"
+                assert any(relation in message for message in drift["blockers"])
+            observer.rollback()
+        with observer, observer.cursor() as q:
+            q.execute("ALTER TABLE issuer.valuation_attempt DROP COLUMN outcome")
+        with pytest.raises(migrate.MigrationError, match="issuer.valuation_attempt"):
+            operate(url, observer, registry, "apply", expected=preview["plan_hash"])
         with pytest.raises(migrate.MigrationError, match="checksum mismatch"):
             rows(
                 observer,

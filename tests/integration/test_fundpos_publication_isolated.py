@@ -52,4 +52,4 @@ def test_fundpos_engine_reuse_and_publication_in_disposable_cluster(monkeypatch)
                 url, "<test database>"
             )
             assert result.returncode == 0, safe_output
-            assert "8 passed" in safe_output, safe_output
+            assert "9 passed" in safe_output, safe_output
