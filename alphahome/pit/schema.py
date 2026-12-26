@@ -30,7 +30,11 @@ def render_schema_sql(task_names=None):
             statements.append(manager._generate_create_table_sql(PITConfig.PIT_SCHEMA, table))
         additional = {}
         if table == "pit_income_quarterly":
-            additional = {**PITIncomeQuarterlyManager.ANNUAL_ACTUAL_COLUMNS, **PITIncomeQuarterlyManager.FORECAST_HORIZON_COLUMNS}
+            additional = {
+                **PITIncomeQuarterlyManager.ANNUAL_ACTUAL_COLUMNS,
+                **PITIncomeQuarterlyManager.FORECAST_HORIZON_COLUMNS,
+                **PITIncomeQuarterlyManager.FORECAST_PROXY_COLUMNS,
+            }
         elif table == "pit_earnings_surprise_annual":
             additional = PITEarningsSurpriseAnnualManager.OUTPUT_MIGRATION_COLUMNS
         for column, sql_type in additional.items():

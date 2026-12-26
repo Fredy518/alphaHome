@@ -1,0 +1,5 @@
+# Database ledgers verify the bytes of the original SQL, including line endings.
+scripts/production/migrations/*.sql text eol=lf
+packages/fundpos/migrations/*.sql text eol=lf
+# This deployed file contains one CRLF. Preserve the exact historical bytes.
+scripts/production/migrations/20261224_g_factor_quality.sql -text !eol whitespace=cr-at-eol

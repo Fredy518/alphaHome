@@ -327,6 +327,39 @@
       ],
       "pre": "credit_constraint",
       "verify": null
+    },
+    {
+      "id": "pit_forecast_proxy_fields",
+      "file": "20261224_pit_forecast_proxy_fields.sql",
+      "depends_on": [],
+      "creates": [],
+      "requires": {
+        "pit.pit_income_quarterly": [
+          "ts_code",
+          "end_date",
+          "ann_date",
+          "data_source"
+        ]
+      },
+      "touches": [
+        "pit.pit_income_quarterly"
+      ],
+      "pre": null,
+      "verify": "pit_forecast_proxy_column"
+    },
+    {
+      "id": "issuer_attempt_outcome",
+      "file": "20261225_issuer_attempt_outcome.sql",
+      "depends_on": [
+        "issuer_valuation_monthly"
+      ],
+      "creates": [],
+      "requires": {},
+      "touches": [
+        "issuer.valuation_attempt"
+      ],
+      "pre": null,
+      "verify": "issuer_attempt_outcome_columns"
     }
   ]
 }

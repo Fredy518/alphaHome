@@ -281,3 +281,339 @@ def test_legacy_coverage_and_scenario_gaps_block_reuse(database, tmp_path):
     assert load(
         db, "SELECT count(*) FROM fundpos.fund_scenario_exposure WHERE run_id='legacy-fixed'"
     ) == [(0,)]
+
+
+def _prepare_fixed_income_run(
+    path,
+    db,
+    run_id,
+    *,
+    family="fixed_income_plus",
+    day="2024-08-05",
+    formal=True,
+    products=("F",),
+    scenarios_df=None,
+    write_scenarios=True,
+    primary_scenario="net",
+):
+    make_run(path, db.settings)
+    rows = []
+    for product in products:
+        row = {
+            "fund_code": product,
+            "master_code": product,
+            "fund_name": f"产品{product}",
+            "category": "偏股混合",
+            "valuation_date": day,
+            "status": "ok" if formal else "degraded",
+            "reason": None if formal else "DIAG",
+            "aum": 100.0,
+            "primary_scenario": primary_scenario,
+            **dict.fromkeys(FIXED_INCOME_OUTPUTS, 0.0),
+        }
+        row["cash"] = 1.0
+        rows.append(row)
+    atomic_parquet(path / "estimates.parquet", pd.DataFrame(rows))
+    aggregates = pd.read_parquet(path / "aggregates.parquet")
+    aggregates["valuation_date"] = day
+    for asset in FIXED_INCOME_OUTPUTS:
+        if asset not in aggregates:
+            aggregates[asset] = None
+    if formal:
+        aggregates["status"] = "complete"
+        aggregates["universe_count"] = len(products)
+        aggregates["valid_count"] = len(products)
+        aggregates["count_coverage"] = 1.0
+        aggregates["aum_coverage"] = 1.0
+    atomic_parquet(path / "aggregates.parquet", aggregates)
+    manifest_path = path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf8"))
+    manifest.update(
+        run_id=run_id,
+        model_family=family,
+        valuation_date=day,
+        information_cutoff=day,
+        formal_publication=formal,
+        acceptance_id="isolated-fi" if formal else None,
+        final_holdout_opened=formal,
+        created_at=f"{day}T22:00:00+08:00",
+    )
+    atomic_json(manifest_path, manifest)
+    if write_scenarios:
+        if scenarios_df is None:
+            scenarios_df = pd.DataFrame(
+                [
+                    {
+                        "fund_code": product,
+                        "master_code": product,
+                        "valuation_date": day,
+                        "scenario": primary_scenario or "net",
+                        "stock_weight": 0.2,
+                        "cash": 0.8,
+                    }
+                    for product in products
+                ]
+            )
+        atomic_parquet(path / "scenarios.parquet", scenarios_df)
+    return path
+
+
+def test_revoked_run_never_returns_reused_and_new_run_publishes(database, tmp_path):
+    db = database
+    r1 = prepare(tmp_path / "r1", db, "rev-r1", day="2024-09-06", formal=True)
+    r2 = prepare(tmp_path / "r2", db, "rev-r2", day="2024-09-13", formal=True)
+    db.ingest_run(r1, commit=True)
+    db.ingest_run(r2, commit=True)
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO fundpos.validation_result
+               (validation_id,model_version,phase,scope_version,truth_version,status,metrics,evidence_sha256,final_holdout_opened)
+               SELECT 'rev-approved',model_version,'final','test','fixture','passed','{}','test',true
+               FROM fundpos.model_registry WHERE model_family='equity'"""
+        )
+
+    first = db.publish("rev-r1", "rev-approved", "rev-key")
+    assert first["status"] == "published" and first["is_current"] is True
+
+    db.revoke("rev-key", "audit-defect")
+    # Single and concurrent repeated publish calls for revoked run must return status='revoked'
+    again = db.publish("rev-r1", "rev-approved", "rev-key")
+    assert again["status"] == "revoked"
+    assert again["is_current"] is False
+    assert again.get("revoked_at")
+    concurrent_again = concurrent(
+        lambda: db.publish("rev-r1", "rev-approved", "rev-key"),
+        lambda: db.publish("rev-r1", "rev-approved", "rev-key"),
+    )
+    assert all(r["status"] == "revoked" and r["is_current"] is False for r in concurrent_again)
+    assert load(
+        db,
+        "SELECT event_type FROM fundpos.publication_event WHERE publication_key='rev-key' ORDER BY event_at, event_id",
+    ) == [("published",), ("revoked",)]
+    assert load(
+        db, "SELECT count(*) FROM fundpos.published_current WHERE publication_key='rev-key'"
+    ) == [(0,)]
+
+    # Publishing a new qualified run succeeds cleanly without altering revoked history
+    second = db.publish("rev-r2", "rev-approved", "rev-key")
+    assert second["status"] == "published" and second["is_current"] is True
+    assert load(
+        db, "SELECT run_id FROM fundpos.publication WHERE publication_key='rev-key' AND is_current"
+    ) == [("rev-r2",)]
+    assert load(
+        db, "SELECT DISTINCT valuation_date, product_id FROM fundpos.published_current WHERE publication_key='rev-key'"
+    ) == [(date(2024, 9, 13), "F")]
+    still_revoked = db.publish("rev-r1", "rev-approved", "rev-key")
+    assert still_revoked["status"] == "revoked" and still_revoked["is_current"] is False
+    assert load(
+        db,
+        "SELECT event_type FROM fundpos.publication_event WHERE publication_key='rev-key' ORDER BY event_at, event_id",
+    ) == [("published",), ("revoked",), ("published",)]
+
+
+@pytest.mark.parametrize("family", ["fixed_income_plus", "convertible_dominant"])
+def test_fixed_income_formal_publication_validates_scenarios_and_db_gate(
+    database, tmp_path, family
+):
+    from fundpos.errors import DataUnavailable
+
+    db = database
+    # 1) Missing scenarios.parquet
+    missing_file = _prepare_fixed_income_run(
+        tmp_path / f"{family}-missing", db, f"{family}-missing", family=family, write_scenarios=False
+    )
+    with pytest.raises(DataUnavailable, match="scenarios.parquet"):
+        db.ingest_run(missing_file, commit=True)
+
+    # 2) Zero-row scenarios.parquet
+    empty_file = _prepare_fixed_income_run(
+        tmp_path / f"{family}-empty",
+        db,
+        f"{family}-empty",
+        family=family,
+        scenarios_df=pd.DataFrame(
+            columns=["fund_code", "master_code", "valuation_date", "scenario", "stock_weight"]
+        ),
+    )
+    with pytest.raises(DataUnavailable, match="non-empty"):
+        db.ingest_run(empty_file, commit=True)
+
+    # 3) Missing covered product
+    missing_prod = _prepare_fixed_income_run(
+        tmp_path / f"{family}-miss-prod",
+        db,
+        f"{family}-miss-prod",
+        family=family,
+        products=("F1", "F2"),
+        scenarios_df=pd.DataFrame(
+            [
+                {
+                    "fund_code": "F1",
+                    "master_code": "F1",
+                    "valuation_date": "2024-08-05",
+                    "scenario": "net",
+                    "stock_weight": 0.2,
+                }
+            ]
+        ),
+    )
+    with pytest.raises(DataUnavailable, match="covered products"):
+        db.ingest_run(missing_prod, commit=True)
+
+    # 4) Missing primary scenario
+    missing_primary = _prepare_fixed_income_run(
+        tmp_path / f"{family}-miss-prim",
+        db,
+        f"{family}-miss-prim",
+        family=family,
+        primary_scenario="other",
+        scenarios_df=pd.DataFrame(
+            [
+                {
+                    "fund_code": "F",
+                    "master_code": "F",
+                    "valuation_date": "2024-08-05",
+                    "scenario": "net",
+                    "stock_weight": 0.2,
+                }
+            ]
+        ),
+    )
+    with pytest.raises(DataUnavailable, match="primary"):
+        db.ingest_run(missing_primary, commit=True)
+
+    # 5) DB-level gate in publish()
+    ok_run = _prepare_fixed_income_run(
+        tmp_path / f"{family}-ok", db, f"{family}-ok", family=family, products=("F1", "F2")
+    )
+    db.ingest_run(ok_run, commit=True)
+    val_id = f"{family}-approved"
+    pub_key = f"{family}-pub"
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO fundpos.validation_result
+               (validation_id,model_version,phase,scope_version,truth_version,status,metrics,evidence_sha256,final_holdout_opened)
+               SELECT %s,model_version,'final','test','fixture','passed','{}','test',true
+               FROM fundpos.model_registry WHERE model_family=%s""",
+            (val_id, family),
+        )
+        conn.execute("UPDATE fundpos.fund_scenario_exposure SET is_primary=false WHERE run_id=%s", (f"{family}-ok",))
+    with pytest.raises(ProtocolError, match="primary scenario"):
+        db.publish(f"{family}-ok", val_id, pub_key)
+
+    with db.connect() as conn:
+        conn.execute("UPDATE fundpos.fund_scenario_exposure SET is_primary=true WHERE run_id=%s", (f"{family}-ok",))
+        conn.execute("DELETE FROM fundpos.fund_scenario_exposure WHERE run_id=%s AND product_id='F2'", (f"{family}-ok",))
+    with pytest.raises(ProtocolError, match="covered products"):
+        db.publish(f"{family}-ok", val_id, pub_key)
+
+    with db.connect() as conn:
+        conn.execute("DELETE FROM fundpos.fund_scenario_exposure WHERE run_id=%s", (f"{family}-ok",))
+    with pytest.raises(ProtocolError, match="non-empty"):
+        db.publish(f"{family}-ok", val_id, pub_key)
+
+    # Restore complete scenarios and confirm publish succeeds
+    ok_run2 = _prepare_fixed_income_run(
+        tmp_path / f"{family}-ok2",
+        db,
+        f"{family}-ok2",
+        family=family,
+        day="2024-08-06",
+        products=("F1", "F2"),
+    )
+    db.ingest_run(ok_run2, commit=True)
+    published = db.publish(f"{family}-ok2", val_id, pub_key)
+    assert published["status"] == "published" and published["is_current"] is True
+
+
+def test_revoke_fallback_enforces_scenario_gate_and_handles_concurrency(database, tmp_path):
+    db = database
+    family = "fixed_income_plus"
+    val_id = "fi-fallback-approved"
+
+    # Prepare 4 runs: old_bad (0 scenarios in DB), mid_good, new_good, plus extra bad for concurrent test
+    old_bad = _prepare_fixed_income_run(
+        tmp_path / "fi-old-bad", db, "fi-old-bad", family=family, day="2024-10-01"
+    )
+    mid_good = _prepare_fixed_income_run(
+        tmp_path / "fi-mid-good", db, "fi-mid-good", family=family, day="2024-10-02"
+    )
+    new_good = _prepare_fixed_income_run(
+        tmp_path / "fi-new-good", db, "fi-new-good", family=family, day="2024-10-03"
+    )
+    newer_good = _prepare_fixed_income_run(
+        tmp_path / "fi-newer-good", db, "fi-newer-good", family=family, day="2024-10-04"
+    )
+    for p in (old_bad, mid_good, new_good, newer_good):
+        db.ingest_run(p, commit=True)
+
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO fundpos.validation_result
+               (validation_id,model_version,phase,scope_version,truth_version,status,metrics,evidence_sha256,final_holdout_opened)
+               SELECT %s,model_version,'final','test','fixture','passed','{}','test',true
+               FROM fundpos.model_registry WHERE model_family=%s""",
+            (val_id, family),
+        )
+
+    # Case 1: No qualified old candidate -> revoke leaves key with NO current pointer
+    key1 = "fi-fallback-none"
+    db.publish("fi-old-bad", val_id, key1)
+    with db.connect() as conn:
+        conn.execute("DELETE FROM fundpos.fund_scenario_exposure WHERE run_id='fi-old-bad'")
+    db.publish("fi-new-good", val_id, key1)
+    db.revoke(key1, "bad-new-run")
+    assert load(db, "SELECT run_id FROM fundpos.publication WHERE publication_key=%s AND is_current", (key1,)) == []
+    assert load(db, "SELECT count(*) FROM fundpos.published_current WHERE publication_key=%s", (key1,)) == [(0,)]
+    assert load(
+        db,
+        "SELECT event_type, run_id FROM fundpos.publication_event WHERE publication_key=%s ORDER BY event_at, event_id",
+        (key1,),
+    ) == [("published", "fi-old-bad"), ("published", "fi-new-good"), ("revoked", "fi-new-good")]
+
+    # Case 2: Qualified old candidate behind unqualified old candidate -> skips bad, activates good
+    key2 = "fi-fallback-skip"
+    db.publish("fi-mid-good", val_id, key2)
+    db.publish("fi-new-good", val_id, key2)
+    with db.connect() as conn:
+        # Insert an intermediate published row pointing to fi-old-bad (which has 0 scenarios)
+        conn.execute("UPDATE fundpos.publication SET is_current=false WHERE publication_key=%s AND is_current", (key2,))
+        conn.execute(
+            """INSERT INTO fundpos.publication (publication_key, run_id, validation_id, published_at, is_current)
+               VALUES (%s, 'fi-old-bad', %s, clock_timestamp(), false)""",
+            (key2, val_id),
+        )
+        conn.execute(
+            """INSERT INTO fundpos.publication (publication_key, run_id, validation_id, published_at, is_current)
+               VALUES (%s, 'fi-newer-good', %s, clock_timestamp(), true)""",
+            (key2, val_id),
+        )
+    db.revoke(key2, "revert-newer")
+    assert load(
+        db, "SELECT run_id FROM fundpos.publication WHERE publication_key=%s AND is_current", (key2,)
+    ) == [("fi-new-good",)]
+
+    # Case 3: Concurrent publish & revoke with unqualified historical row
+    key3 = "fi-fallback-conc"
+    db.publish("fi-mid-good", val_id, key3)
+    with db.connect() as conn:
+        conn.execute("UPDATE fundpos.publication SET is_current=false WHERE publication_key=%s AND is_current", (key3,))
+        conn.execute(
+            """INSERT INTO fundpos.publication (publication_key, run_id, validation_id, published_at, is_current)
+               VALUES (%s, 'fi-old-bad', %s, clock_timestamp(), false)""",
+            (key3, val_id),
+        )
+        conn.execute(
+            """INSERT INTO fundpos.publication (publication_key, run_id, validation_id, published_at, is_current)
+               VALUES (%s, 'fi-new-good', %s, clock_timestamp(), true)""",
+            (key3, val_id),
+        )
+    concurrent(
+        lambda: db.publish("fi-newer-good", val_id, key3),
+        lambda: db.revoke(key3, "concurrent-revoke"),
+    )
+    current = load(
+        db, "SELECT run_id FROM fundpos.publication WHERE publication_key=%s AND is_current", (key3,)
+    )
+    assert len(current) == 1 and current[0][0] in ("fi-mid-good", "fi-newer-good")
+    assert current[0][0] != "fi-old-bad"

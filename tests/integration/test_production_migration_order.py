@@ -81,6 +81,16 @@ def foundations(conn, registry, *, index_rows=True):
         for name in ("pit_index_fttm_monthly", "pit_industry_fttm_monthly"):
             file = ROOT / "alphahome/pit/database" / f"create_{name}_table.sql"
             q.execute(file.read_text(encoding="utf-8"))
+        # Legacy pit.pit_income_quarterly missing forecast_proxy_fields
+        q.execute("""
+            CREATE TABLE pit.pit_income_quarterly (
+                ts_code text NOT NULL,
+                end_date date NOT NULL,
+                ann_date date NOT NULL,
+                data_source text NOT NULL,
+                UNIQUE (ts_code, end_date, ann_date, data_source)
+            )
+        """)
         q.execute("""CREATE MATERIALIZED VIEW features.mv_industry_earnings_observation_monthly AS
                      SELECT count(*) AS rows FROM pit.pit_industry_fttm_monthly""")
         q.execute(
@@ -137,13 +147,27 @@ def test_clean_install_and_repeat(database, monkeypatch):
         foundations(conn, registry)
         conn.set_session(readonly=True)
         preview = operate(url, conn, registry)
-        assert preview["status"] == "ready" and len(preview["pending"]) == 16
+        assert preview["status"] == "ready" and len(preview["pending"]) == 18
         conn.set_session(readonly=False)
         with pytest.raises(migrate.MigrationError, match="plan has changed"):
             operate(url, conn, registry, "apply", expected="wrong")
         result = operate(url, conn, registry, "apply", expected=preview["plan_hash"])
         assert result["completed"] == preview["pending"]
         assert rows(conn, "SELECT count(*) FROM wind.p0_definition") == [(33,)]
+        assert rows(
+            conn,
+            """SELECT count(*) = 3 FROM information_schema.columns
+               WHERE table_schema='issuer' AND table_name='valuation_attempt'
+                 AND column_name IN ('outcome', 'observed_as_of', 'completed_at')""",
+        ) == [(True,)]
+        assert rows(
+            conn,
+            """SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='pit' AND table_name='pit_income_quarterly'
+                  AND column_name='forecast_proxy_fields'
+            )""",
+        ) == [(True,)]
         assert rows(
             conn,
             "SELECT count(*) FROM wind.index_ftm_universe WHERE published_on IS NOT NULL",
@@ -236,7 +260,7 @@ def test_legacy_upgrade_keeps_observations_and_rejects_drift(database, monkeypat
         )
         assert adopted["status"] == "success"
         after = operate(old_url, legacy, registry)
-        assert after["status"] == "ready" and len(after["pending"]) == 11
+        assert after["status"] == "ready" and len(after["pending"]) == 13
         operate(old_url, legacy, registry, "apply", expected=after["plan_hash"])
         assert (
             rows(
@@ -248,7 +272,7 @@ def test_legacy_upgrade_keeps_observations_and_rejects_drift(database, monkeypat
         assert rows(
             legacy,
             "SELECT method,count(*) FROM alphahome_admin.production_migration GROUP BY method ORDER BY method",
-        ) == [("adopted", 5), ("applied", 11)]
+        ) == [("adopted", 5), ("applied", 13)]
         assert (
             rows(
                 legacy,
@@ -305,3 +329,52 @@ def test_sql_failure_rolls_back_earlier_ddl_and_receipts(database):
             conn,
             "SELECT to_regnamespace('wind'),to_regclass('alphahome_admin.production_migration')",
         ) == [(None, None)]
+
+
+def test_pit_schema_sql_adds_forecast_proxy_fields_fresh_legacy_repeat(database):
+    from alphahome.pit.schema import render_schema_sql
+
+    sql_text = render_schema_sql(["pit_income_quarterly"])
+    assert '"forecast_proxy_fields" varchar(32)' in sql_text
+
+    # Fresh empty database
+    fresh_url = database("pit_schema_fresh")
+    with closing(psycopg2.connect(fresh_url)) as conn:
+        with conn, conn.cursor() as q:
+            q.execute(sql_text)
+        assert rows(
+            conn,
+            """SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='pit' AND table_name='pit_income_quarterly'
+                  AND column_name='forecast_proxy_fields'
+            )""",
+        ) == [(True,)]
+        # Repeat execution must be idempotent
+        with conn, conn.cursor() as q:
+            q.execute(sql_text)
+
+    # Legacy database without forecast_proxy_fields
+    legacy_url = database("pit_schema_legacy")
+    with closing(psycopg2.connect(legacy_url)) as conn:
+        with conn, conn.cursor() as q:
+            q.execute("CREATE SCHEMA pit")
+            q.execute("""
+                CREATE TABLE pit.pit_income_quarterly (
+                    ts_code text NOT NULL,
+                    end_date date NOT NULL,
+                    ann_date date NOT NULL,
+                    data_source text NOT NULL,
+                    UNIQUE (ts_code, end_date, ann_date, data_source)
+                )
+            """)
+        with conn, conn.cursor() as q:
+            q.execute(sql_text)
+        assert rows(
+            conn,
+            """SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='pit' AND table_name='pit_income_quarterly'
+                  AND column_name='forecast_proxy_fields'
+            )""",
+        ) == [(True,)]

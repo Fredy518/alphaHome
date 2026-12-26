@@ -49,9 +49,14 @@ class FactorRepository:
         return value
 
     def relation_exists(self, relation: str) -> bool:
-        return bool(
-            self.db.fetch_val_sync("SELECT to_regclass(%s) IS NOT NULL", (relation,))
+        if hasattr(self.db, "fetch_val_sync"):
+            return bool(
+                self.db.fetch_val_sync("SELECT to_regclass(%s) IS NOT NULL", (relation,))
+            )
+        rows = self.db.fetch_sync(
+            "SELECT to_regclass(%s) IS NOT NULL AS exists", (relation,)
         )
+        return bool(rows and rows[0].get("exists"))
 
     def table_date_stats(self, contract: FactorTaskContract) -> Dict[str, Any]:
         relation = self._relation(contract.output_table)
@@ -155,6 +160,10 @@ class FactorRepository:
         successful snapshot. Never extend an installation back to P inception.
         An evidenced empty P week is valid history, but not a G target.
         """
+        if not self.relation_exists("factors.g_factor") or not self.relation_exists(
+            "factors.factor_run_date"
+        ):
+            return []
         rows = self.db.fetch_sync(
             """
             WITH g AS (

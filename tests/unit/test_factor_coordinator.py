@@ -198,3 +198,11 @@ def test_historical_g_dates_respect_smart_limit_and_legacy_watermark():
                        expand_dependencies=False)
         assert plan.status == "needs_manual_backfill"
         assert plan.task_plans[0].dates[:2] == earlier
+
+
+def test_g_smart_returns_migration_required_when_g_factor_table_missing():
+    co = _coordinator()
+    co.repository.relation_exists = lambda rel: rel != "factors.g_factor"
+    plan = co.plan(["factor_g"], mode="smart", batch_started_at=date(2026, 9, 12))
+    assert plan.status == "migration_required"
+    assert "missing_output_table:factors.g_factor" in plan.message

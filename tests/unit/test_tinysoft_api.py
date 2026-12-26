@@ -199,6 +199,9 @@ async def test_call_dataframe_table_passes_timeout_to_exec():
 
 @pytest.mark.asyncio
 async def test_exec_timeout_discards_current_client():
+    from alphahome.common.collection_retry import is_transient_collection_error
+    from alphahome.fetchers.sources.tinysoft.tinysoft_api import TinySoftTransientError
+
     class BlockingClient:
         def is_logined(self):
             return 1
@@ -211,7 +214,80 @@ async def test_exec_timeout_discards_current_client():
     client = BlockingClient()
     api._client = client
 
-    with pytest.raises(TinySoftAPIError, match="Tinysoft exec 超时"):
+    with pytest.raises(TinySoftTransientError, match="Tinysoft exec 超时") as exc_info:
         await api.exec("return 1;", timeout_ms=1)
 
+    assert is_transient_collection_error(exc_info.value) is True
     assert api._client is None
+
+
+@pytest.mark.asyncio
+async def test_exec_connection_and_login_error_classification():
+    import ssl
+    from alphahome.common.collection_retry import is_transient_collection_error
+    from alphahome.fetchers.sources.tinysoft.tinysoft_api import (
+        TinySoftAuthError,
+        TinySoftTransientError,
+    )
+
+    class DisconnectClient:
+        def is_logined(self):
+            return 1
+
+        def exec(self, tsl_code):
+            raise ConnectionResetError("reset by peer")
+
+    api = TinySoftAPI(user="u", password="p")
+    api._client = DisconnectClient()
+    with pytest.raises(TinySoftTransientError) as exc_info:
+        await api.exec("return 1;")
+    assert is_transient_collection_error(exc_info.value) is True
+    assert api._client is None
+
+    class TLSClient:
+        def is_logined(self):
+            return 1
+
+        def exec(self, tsl_code):
+            raise ssl.SSLError("certificate verify failed")
+
+    api._client = TLSClient()
+    with pytest.raises(TinySoftAPIError) as exc_info:
+        await api.exec("return 1;")
+    assert is_transient_collection_error(exc_info.value) is False
+
+    class LoginDisconnectClient:
+        def is_logined(self):
+            return 0
+
+        def login(self):
+            raise ConnectionError("lost during login")
+
+    api._client = LoginDisconnectClient()
+    with pytest.raises(TinySoftTransientError) as exc_info:
+        await api.login(force=True)
+    assert is_transient_collection_error(exc_info.value) is True
+
+    class BadCredClient:
+        def is_logined(self):
+            return 0
+
+        def login(self):
+            return 0
+
+    api._client = BadCredClient()
+    with pytest.raises(TinySoftAuthError) as exc_info:
+        await api.login(force=True)
+    assert is_transient_collection_error(exc_info.value) is False
+
+    class LoginTLSClient:
+        def is_logined(self):
+            return 0
+
+        def login(self):
+            raise ssl.SSLError("bad cert")
+
+    api._client = LoginTLSClient()
+    with pytest.raises(TinySoftAPIError) as exc_info:
+        await api.login(force=True)
+    assert is_transient_collection_error(exc_info.value) is False

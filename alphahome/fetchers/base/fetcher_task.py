@@ -14,6 +14,7 @@ from ...common.collection_retry import (
 )
 from ...common.task_system.base_task import BaseTask
 from ...common.constants import UpdateTypes
+from ...common.stream_commit import track_stream_write, transaction_verdict
 
 logger = logging.getLogger(__name__)
 
@@ -592,25 +593,142 @@ class FetcherTask(BaseTask, ABC):
             "table_checked": save_result.get("table_checked", False),
         }
 
+    def _collect_plan_review_items(self) -> List[Dict[str, str]]:
+        deduped: Dict[tuple[str, str], Dict[str, str]] = {}
+        raw_items = getattr(self, "_plan_review_items", None) or []
+        for item in raw_items:
+            if isinstance(item, dict):
+                item_task = str(item.get("task") or self.name)
+                item_key = str(item.get("key") or item.get("message") or "")
+                item_msg = str(item.get("message") or item_key)
+                if item_key:
+                    deduped[(item_task, item_key)] = {
+                        "task": item_task,
+                        "key": item_key,
+                        "message": item_msg,
+                    }
+        known_messages = {entry["message"] for entry in deduped.values()}
+        for issue in getattr(self, "_plan_review_issues", None) or []:
+            msg = str(issue)
+            if msg and msg not in known_messages:
+                deduped[(self.name, msg)] = {
+                    "task": self.name,
+                    "key": msg,
+                    "message": msg,
+                }
+                known_messages.add(msg)
+        return list(deduped.values())
+
+    async def _verify_stream_save_commit(
+        self,
+        data: pd.DataFrame,
+        batches: List[Any],
+        *,
+        save_exc: Optional[BaseException] = None,
+        stop_event: Optional[asyncio.Event] = None,
+        evidence=None,
+    ) -> str:
+        """Only transaction-specific evidence can authorize counting or replay."""
+        if stop_event and stop_event.is_set():
+            return "ambiguous"
+        if evidence is not None and evidence.xids:
+            if evidence.failure is not save_exc:
+                return "ambiguous"
+            return await transaction_verdict(self.db, evidence.xids)
+        if getattr(save_exc, "transaction_rolled_back", False) is True:
+            return "not_committed"
+        # Adapters managing their own writer can attach the exact transaction ID.
+        xid = getattr(save_exc, "write_xid", None)
+        if xid is not None:
+            return await transaction_verdict(self.db, [str(xid)])
+        verify_fn = getattr(self.db, "verify_saved_rows", None)
+        if callable(verify_fn):
+            try:
+                import inspect
+
+                sig = inspect.signature(verify_fn)
+                if "save_exc" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    verdict = await verify_fn(
+                        data,
+                        self.get_full_table_name(),
+                        list(self.primary_keys or []),
+                        save_exc=save_exc,
+                    )
+                else:
+                    verdict = await verify_fn(
+                        data, self.get_full_table_name(), list(self.primary_keys or [])
+                    )
+                return verdict if verdict in {"committed", "not_committed", "ambiguous"} else "ambiguous"
+            except Exception:
+                return "ambiguous"
+        # Neither a matching pre-existing row nor an empty snapshot proves
+        # the outcome of this write. PID reuse and unrelated SQLSTATEs do not either.
+        return "ambiguous"
+
     async def _execute_streaming(
         self,
         stop_event: Optional[asyncio.Event] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         self.logger.info("'%s' - Streaming fetch/process/save enabled.", self.name)
-        batches = await self._get_stream_batches(stop_event, kwargs)
+        is_resuming = "_resume_stream_batches" in kwargs
+        batches = list(await self._get_stream_batches(stop_event, kwargs))
+        review_items = self._collect_plan_review_items()
+        review_messages = [item["message"] for item in review_items]
+        review_count = len(review_items)
         if not batches:
+            if review_count:
+                self.logger.warning("'%s' - Plan has pending review issues: %s", self.name, review_messages)
+                final_result = {
+                    "status": "needs_review",
+                    "table": self.table_name,
+                    "rows": 0,
+                    "processed_batches": 0,
+                    "empty_batches": 0,
+                    "saved_batches": 0,
+                    "runtime_failed_batches": 0,
+                    "failed_batches": review_count,
+                    "pending_review_count": review_count,
+                    "pending_review_items": review_items,
+                    "pending_review_issues": review_messages,
+                    "error": "; ".join(review_messages),
+                    "retryable": False,
+                    "stream_batches": True,
+                }
+                await self._post_execute(final_result, stop_event=stop_event)
+                return final_result
             self.logger.info("'%s' - No batches to process. Task finished.", self.name)
-            return {"status": "no_data", "rows": 0, "task": self.name}
+            result = {"status": "no_data", "rows": 0, "task": self.name}
+            await self._post_execute(result, stop_event=stop_event)
+            return result
 
         total_rows = 0
         processed_batches = 0
+        committed_processed_batches = 0
         empty_batches = 0
         saved_batches = 0
         failed_batches: List[Dict[str, Any]] = []
         validation_passed_all = True
         last_validation_details = None
         table_checked = False
+        self._stream_commit_state = None
+        self._stream_committed_progress = {
+            "rows": 0,
+            "processed_batches": 0,
+            "empty_batches": 0,
+            "saved_batches": 0,
+        }
+        self._stream_save_attempted = False
+        self._stream_total_batches = len(batches)
+        committed_indices: set[int] = set()
+        permanent_failed_indices: set[int] = set()
+        completed_fetches: Dict[int, Dict[str, Any]] = {}
+        buffered_indices: List[int] = []
+        buffered_batches: List[Any] = []
+        next_index = 0
+        resumable_pause: Optional[Dict[str, Any]] = None
         continue_on_failure = self._continue_on_stream_batch_failure(kwargs)
         concurrency = max(1, int(getattr(self, "concurrent_limit", 1)))
         stream_save_batch_size = self._resolve_stream_save_batch_size(kwargs)
@@ -620,8 +738,14 @@ class FetcherTask(BaseTask, ABC):
         progress_completed_batches = 0
         progress_log_interval = max(1, min(50, len(batches) // 20 or 1))
 
+        def compute_resumable_indices() -> List[int]:
+            return [
+                i
+                for i in range(len(batches))
+                if i not in committed_indices and i not in permanent_failed_indices
+            ]
+
         progress_bar = tqdm(total=len(batches), desc=f"Executing {self.name}", unit="batch")
-        iterator = iter(batches)
         pending: set[asyncio.Task] = set()
 
         async def cancel_pending() -> None:
@@ -631,16 +755,37 @@ class FetcherTask(BaseTask, ABC):
                 item.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
 
+        async def fetch_indexed(batch_idx: int, batch: Any) -> Dict[str, Any]:
+            result = await self._fetch_stream_batch_with_retry(batch, stop_event=stop_event)
+            result["batch_idx"] = batch_idx
+            completed_fetches[batch_idx] = result
+            return result
+
+        async def settle_dispatched() -> None:
+            # No new requests are scheduled during a pause. Let outstanding
+            # requests finish so a consumed claim cannot become a fresh gap.
+            nonlocal empty_batches
+            if pending:
+                await asyncio.gather(*pending)
+            for idx, result in completed_fetches.items():
+                if not result.get("success"):
+                    failed_batches.append(result)
+                    if not result.get("retryable"):
+                        permanent_failed_indices.add(idx)
+                elif result.get("data") is None or result["data"].empty:
+                    committed_indices.add(idx)
+                    empty_batches += 1
+            self._stream_committed_progress["empty_batches"] = empty_batches
+            completed_fetches.clear()
+
         def schedule_next() -> None:
-            try:
-                batch = next(iterator)
-            except StopIteration:
+            nonlocal next_index
+            if next_index >= len(batches):
                 return
-            pending.add(
-                asyncio.create_task(
-                    self._fetch_stream_batch_with_retry(batch, stop_event=stop_event)
-                )
-            )
+            batch_idx = next_index
+            batch = batches[batch_idx]
+            next_index += 1
+            pending.add(asyncio.create_task(fetch_indexed(batch_idx, batch)))
 
         def update_stream_progress(batch_count: int = 1) -> None:
             nonlocal progress_completed_batches
@@ -674,45 +819,135 @@ class FetcherTask(BaseTask, ABC):
                     len(failed_batches),
                 )
 
-        async def flush_save_buffer() -> None:
+        async def flush_save_buffer() -> str:
             nonlocal save_buffer, save_buffer_rows, save_buffer_batch_count
-            nonlocal total_rows, saved_batches, table_checked
+            nonlocal total_rows, saved_batches, table_checked, committed_processed_batches
+            nonlocal buffered_indices, buffered_batches
             if not save_buffer:
-                return
+                return "ok"
             buffered_batch_count = save_buffer_batch_count
-            save_result = await self._save_stream_buffer(
-                save_buffer,
-                stop_event=stop_event,
-                ensure_table=not table_checked,
-            )
+            merged_df = save_buffer[0] if len(save_buffer) == 1 else pd.concat(save_buffer, ignore_index=True)
+            self._stream_save_attempted = True
+            try:
+                with track_stream_write(self.db) as evidence:
+                    save_result = await self._save_stream_buffer(
+                        save_buffer,
+                        stop_event=stop_event,
+                        ensure_table=not table_checked,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as save_exc:
+                if is_transient_collection_error(save_exc):
+                    try:
+                        commit_state = await self._verify_stream_save_commit(
+                            merged_df,
+                            list(buffered_batches),
+                            save_exc=save_exc,
+                            evidence=evidence,
+                            stop_event=stop_event,
+                        )
+                    except Exception:
+                        commit_state = "ambiguous"
+                    self._stream_commit_state = commit_state
+                    if commit_state == "committed":
+                        pks = list(self.primary_keys or [])
+                        confirmed_rows = (
+                            len(merged_df.drop_duplicates(subset=pks, keep="last"))
+                            if pks and all(pk in merged_df.columns for pk in pks)
+                            else len(merged_df)
+                        )
+                        total_rows += confirmed_rows
+                        table_checked = True
+                        saved_batches += 1
+                        committed_processed_batches += buffered_batch_count
+                        committed_indices.update(buffered_indices)
+                        self._stream_committed_progress = {
+                            "rows": total_rows,
+                            "processed_batches": committed_processed_batches,
+                            "empty_batches": empty_batches,
+                            "saved_batches": saved_batches,
+                        }
+                        save_buffer = []
+                        save_buffer_rows = 0
+                        save_buffer_batch_count = 0
+                        buffered_indices = []
+                        buffered_batches = []
+                        update_stream_progress(buffered_batch_count)
+                        return "pause_committed"
+                    if commit_state == "not_committed":
+                        save_buffer = []
+                        save_buffer_rows = 0
+                        save_buffer_batch_count = 0
+                        buffered_indices = []
+                        buffered_batches = []
+                        return "pause_not_committed"
+                    self._stream_commit_state = "ambiguous"
+                raise
             total_rows += int(save_result.get("rows", 0) or 0)
             if save_result.get("table_checked"):
                 table_checked = True
                 saved_batches += 1
+            committed_processed_batches += buffered_batch_count
+            committed_indices.update(buffered_indices)
+            self._stream_committed_progress = {
+                "rows": total_rows,
+                "processed_batches": committed_processed_batches,
+                "empty_batches": empty_batches,
+                "saved_batches": saved_batches,
+            }
             save_buffer = []
             save_buffer_rows = 0
             save_buffer_batch_count = 0
+            buffered_indices = []
+            buffered_batches = []
             update_stream_progress(buffered_batch_count)
+            return "ok"
 
         for _ in range(min(concurrency, len(batches))):
             schedule_next()
 
         try:
-            while pending:
+            while pending and resumable_pause is None:
                 if stop_event and stop_event.is_set():
                     raise asyncio.CancelledError
 
                 done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     batch_result = await task
+                    batch_idx = batch_result["batch_idx"]
+                    completed_fetches.pop(batch_idx)
 
                     if not batch_result.get("success"):
                         failed_batches.append(batch_result)
+                        if not batch_result.get("retryable"):
+                            permanent_failed_indices.add(batch_idx)
                         if not continue_on_failure:
                             update_stream_progress(1)
-                            await cancel_pending()
+                            await settle_dispatched()
                             sample = batch_result.get("error", "unknown batch failure")
                             partial = f"; {total_rows} rows were already saved" if total_rows else ""
+                            if (
+                                not is_resuming
+                                and concurrency == 1 and not review_count
+                                and not self._stream_save_attempted
+                                and total_rows == 0
+                                and saved_batches == 0
+                                and not permanent_failed_indices
+                                and batch_result.get("retryable") is True
+                            ):
+                                raise TransientCollectionError(
+                                    f"'{self.name}' - Streaming batch failed: {sample}"
+                                )
+                            if batch_result.get("retryable") is True and validation_passed_all:
+                                remaining = [batches[i] for i in compute_resumable_indices()]
+                                if remaining:
+                                    resumable_pause = {
+                                        "remaining": remaining,
+                                        "permanent_count": len(permanent_failed_indices),
+                                        "error": f"'{self.name}' - Streaming batch failed: {sample}",
+                                    }
+                                    break
                             raise RuntimeError(f"'{self.name}' - Streaming batch failed: {sample}{partial}")
                         update_stream_progress(1)
                         schedule_next()
@@ -721,6 +956,8 @@ class FetcherTask(BaseTask, ABC):
                     raw_data = batch_result.get("data")
                     if raw_data is None or raw_data.empty:
                         empty_batches += 1
+                        committed_indices.add(batch_idx)
+                        self._stream_committed_progress["empty_batches"] = empty_batches
                         update_stream_progress(1)
                         schedule_next()
                         continue
@@ -734,6 +971,7 @@ class FetcherTask(BaseTask, ABC):
                     )
                     if not chunk_result.get("validation", True):
                         validation_passed_all = False
+                        permanent_failed_indices.add(batch_idx)
                     if chunk_result.get("validation_details") is not None:
                         last_validation_details = chunk_result.get("validation_details")
 
@@ -742,21 +980,86 @@ class FetcherTask(BaseTask, ABC):
                         save_buffer.append(validated_data)
                         save_buffer_rows += len(validated_data)
                         save_buffer_batch_count += 1
+                        buffered_indices.append(batch_idx)
+                        buffered_batches.append(batches[batch_idx])
                         if save_buffer_rows >= stream_save_batch_size:
-                            await flush_save_buffer()
+                            signal = await flush_save_buffer()
+                            if signal != "ok":
+                                await settle_dispatched()
+                                remaining = [batches[i] for i in compute_resumable_indices()]
+                                if remaining:
+                                    resumable_pause = {
+                                        "remaining": remaining,
+                                        "permanent_count": len(permanent_failed_indices),
+                                        "error": f"'{self.name}' - Streaming save interrupted ({self._stream_commit_state})",
+                                        "commit_state": self._stream_commit_state,
+                                    }
+                                break
                     else:
+                        if chunk_result.get("validation", True):
+                            committed_indices.add(batch_idx)
                         update_stream_progress(1)
 
                     schedule_next()
-            await flush_save_buffer()
+            if resumable_pause is None:
+                signal = await flush_save_buffer()
+                if signal != "ok":
+                    remaining = [batches[i] for i in compute_resumable_indices()]
+                    if remaining:
+                        resumable_pause = {
+                            "remaining": remaining,
+                            "permanent_count": len(permanent_failed_indices),
+                            "error": f"'{self.name}' - Streaming save interrupted ({self._stream_commit_state})",
+                            "commit_state": self._stream_commit_state,
+                        }
         finally:
             await cancel_pending()
             progress_bar.close()
 
+        if resumable_pause is not None:
+            remaining = resumable_pause["remaining"]
+            permanent_count = int(resumable_pause.get("permanent_count", 0))
+            runtime_failed = permanent_count + len(remaining)
+            final_result = {
+                "status": "partial_success" if total_rows > 0 else "error",
+                "table": self.table_name,
+                "rows": total_rows,
+                "processed_batches": committed_processed_batches,
+                "empty_batches": empty_batches,
+                "saved_batches": saved_batches,
+                "runtime_failed_batches": runtime_failed,
+                "failed_batches": runtime_failed + review_count,
+                "retryable_failed_batches": len(remaining),
+                "stream_batches": True,
+                "validation": validation_passed_all,
+                "error": resumable_pause["error"],
+                "validation_details": last_validation_details
+                or {
+                    "status": "passed" if validation_passed_all else "failed",
+                    "validation_mode": getattr(self, "validation_mode", "report"),
+                },
+            }
+            if resumable_pause.get("commit_state"):
+                final_result["commit_state"] = resumable_pause["commit_state"]
+            if review_count:
+                final_result["pending_review_count"] = review_count
+                final_result["pending_review_items"] = review_items
+                final_result["pending_review_issues"] = review_messages
+            await self._post_execute(final_result, stop_event=stop_event)
+            if validation_passed_all and remaining:
+                self._stream_retry_state = (remaining, kwargs)
+            else:
+                final_result.pop("retryable_failed_batches", None)
+            self.logger.info("任务暂停待续跑: %s", final_result)
+            return final_result
+
         status = "no_data" if total_rows == 0 and not failed_batches else "success"
         if failed_batches or not validation_passed_all:
             status = "partial_success" if total_rows > 0 else "error"
+        if review_count and status in {"success", "no_data"}:
+            status = "partial_success" if total_rows > 0 else "needs_review"
 
+        runtime_failed = len(failed_batches)
         final_result = {
             "status": status,
             "table": self.table_name,
@@ -764,7 +1067,8 @@ class FetcherTask(BaseTask, ABC):
             "processed_batches": processed_batches,
             "empty_batches": empty_batches,
             "saved_batches": saved_batches,
-            "failed_batches": len(failed_batches),
+            "runtime_failed_batches": runtime_failed,
+            "failed_batches": runtime_failed + review_count,
             "stream_batches": True,
             "validation": validation_passed_all,
             "validation_details": last_validation_details
@@ -773,6 +1077,13 @@ class FetcherTask(BaseTask, ABC):
                 "validation_mode": getattr(self, "validation_mode", "report"),
             },
         }
+        if self._stream_commit_state:
+            final_result["commit_state"] = self._stream_commit_state
+        if review_count:
+            final_result["pending_review_count"] = review_count
+            final_result["pending_review_items"] = review_items
+            final_result["pending_review_issues"] = review_messages
+            final_result["error"] = final_result.get("error") or "; ".join(review_messages)
         await self._post_execute(final_result, stop_event=stop_event)
         self._record_stream_gaps(final_result, failed_batches, kwargs)
         self.logger.info("任务执行完成: %s", final_result)
@@ -793,21 +1104,102 @@ class FetcherTask(BaseTask, ABC):
             result["retryable_failed_batches"] = len(retryable_batches)
             self._stream_retry_state = (retryable_batches, kwargs)
 
+    def _finalize_stream_failure(
+        self, error: BaseException, *, is_resume: bool = False
+    ) -> Dict[str, Any]:
+        failure = self._handle_error(error)
+        progress = getattr(self, "_stream_committed_progress", None)
+        if progress is not None:
+            failure.update(
+                {
+                    "table": self.table_name,
+                    "rows": progress["rows"],
+                    "processed_batches": progress["processed_batches"],
+                    "empty_batches": progress["empty_batches"],
+                    "saved_batches": progress["saved_batches"],
+                    "stream_batches": True,
+                }
+            )
+            commit_state = getattr(self, "_stream_commit_state", None)
+            if commit_state:
+                failure["commit_state"] = commit_state
+            save_attempted = bool(getattr(self, "_stream_save_attempted", False))
+            retryable = (
+                not is_resume
+                and not save_attempted
+                and progress["rows"] == 0
+                and progress["saved_batches"] == 0
+                and not isinstance(error, asyncio.CancelledError)
+                and is_transient_collection_error(error)
+            )
+            failure["retryable"] = retryable
+            if not retryable:
+                total_batches = int(getattr(self, "_stream_total_batches", 0) or 0)
+                uncommitted = max(
+                    0,
+                    total_batches
+                    - progress["processed_batches"]
+                    - progress["empty_batches"],
+                )
+                failure["failed_batches"] = max(1, uncommitted)
+        else:
+            failure["retryable"] = (
+                not is_resume
+                and not isinstance(error, asyncio.CancelledError)
+                and is_transient_collection_error(error)
+            )
+        review_items = self._collect_plan_review_items()
+        if review_items:
+            runtime = int(failure.get("failed_batches", 0))
+            failure.update(
+                runtime_failed_batches=runtime,
+                failed_batches=runtime + len(review_items),
+                pending_review_count=len(review_items),
+                pending_review_items=review_items,
+                pending_review_issues=[item["message"] for item in review_items],
+            )
+        return failure
+
     async def resume_failed_stream_batches(self, stop_event=None):
         """Re-fetch only known unsaved batches from this task instance."""
         state = getattr(self, "_stream_retry_state", None)
         if state is None:
             raise ValueError("No resumable collection gaps")
         batches, kwargs = state
-        return await self._execute_streaming(
-            stop_event=stop_event, _resume_stream_batches=batches, **kwargs,
-        )
+        self._stream_retry_state = None
+        self._stream_committed_progress = None
+        self._stream_save_attempted = False
+        self._stream_total_batches = 0
+        self._stream_commit_state = None
+        try:
+            return await self._execute_streaming(
+                stop_event=stop_event, _resume_stream_batches=batches, **kwargs,
+            )
+        except asyncio.CancelledError:
+            self.logger.warning("任务 %s 续跑被取消。", self.name)
+            return self._finalize_stream_failure(
+                asyncio.CancelledError("任务被用户取消"), is_resume=True
+            )
+        except Exception as e:
+            self.logger.error(
+                "任务续跑失败: 类型=%s, 错误=%s",
+                type(e).__name__,
+                str(e),
+                exc_info=True,
+            )
+            return self._finalize_stream_failure(e, is_resume=True)
 
     async def execute(
         self,
         stop_event: Optional[asyncio.Event] = None,
         **kwargs: Any,
     ):
+        self._stream_committed_progress = None
+        self._stream_save_attempted = False
+        self._stream_total_batches = 0
+        self._stream_commit_state = None
+        self._plan_review_issues = []
+        self._plan_review_items = []
         try:
             if self.data_source == "excel" and not (
                 stop_event and stop_event.is_set()
@@ -829,12 +1221,15 @@ class FetcherTask(BaseTask, ABC):
                 and result.get("status") == "no_data"
                 and self.update_type == UpdateTypes.SMART
                 and skip_reason
+                and not getattr(self, "_plan_review_issues", None)
             ):
                 return {**result, "status": "expected_no_data", "reason": skip_reason}
             return result
         except asyncio.CancelledError:
             self.logger.warning("任务 %s 被取消。", self.name)
-            return self._handle_error(asyncio.CancelledError("任务被用户取消"))
+            return self._finalize_stream_failure(
+                asyncio.CancelledError("任务被用户取消"), is_resume=False
+            )
         except Exception as e:
             self.logger.error(
                 "任务执行失败: 类型=%s, 错误=%s",
@@ -842,7 +1237,7 @@ class FetcherTask(BaseTask, ABC):
                 str(e),
                 exc_info=True,
             )
-            return self._handle_error(e)
+            return self._finalize_stream_failure(e, is_resume=False)
 
     async def _fetch_data(self, stop_event: Optional[asyncio.Event] = None, **kwargs) -> Optional[pd.DataFrame]:
         """

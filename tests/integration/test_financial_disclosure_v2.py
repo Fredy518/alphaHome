@@ -155,6 +155,9 @@ def financial_db(isolated_database_url):
             update_time="timestamp",
             net_profit_min="numeric",
             net_profit_max="numeric",
+            last_parent_net="numeric",
+            p_change_min="numeric",
+            p_change_max="numeric",
         ),
     )
     table(
@@ -194,6 +197,7 @@ def financial_db(isolated_database_url):
             report_source_row_count="integer",
             report_source_value_conflict="boolean",
             report_source_selection_basis="text",
+            forecast_proxy_fields="varchar(32)",
         ),
         key,
     )
@@ -526,6 +530,28 @@ def test_balance_only_revision_recalculates_without_overwriting_prior_indicator(
         obj = manager(cls, ctx)
         raw = obj._fetch_tushare_data("2026-04-28", "2026-05-10")
         assert obj._batch_upsert_to_pit(obj._preprocess_data(raw), 100)["errors"] == 0
+    # Seed 3 prior single-quarter income periods so 2026-03-31 satisfies the strict 4Q-TTM contract.
+    for end_dt, ann_dt in (
+        ("2025-06-30", "2025-08-25"),
+        ("2025-09-30", "2025-10-25"),
+        ("2025-12-31", "2026-03-25"),
+    ):
+        ctx.insert(
+            "pit.pit_income_quarterly",
+            ts_code="000928.SZ",
+            end_date=end_dt,
+            ann_date=ann_dt,
+            data_source="report",
+            revenue=100.0,
+            oper_cost=50.0,
+            n_income_attr_p=20.0,
+            operate_profit=25.0,
+            conversion_status="QTR_DIFF",
+            source_ann_date=ann_dt,
+            source_version_hash=f"seed-{end_dt}",
+            availability_basis="public_disclosure_reconstructed",
+            pit_contract_version=FINANCIAL_PIT_CONTRACT,
+        )
     # Same-day express has lower priority even if its payload/update is later.
     ctx.insert(
         "pit.pit_balance_quarterly",

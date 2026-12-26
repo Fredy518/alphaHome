@@ -253,6 +253,24 @@ class FactorCoordinator:
                 names, mode, effective_end, [], status="migration_required",
                 message="; ".join(schema_issues) + "; " + MIGRATION_HINT,
             )
+        if mode != "audit" and hasattr(self.repository, "relation_exists"):
+            missing_outputs = [
+                contracts[name].output_table
+                for name in names
+                if not self.repository.relation_exists(contracts[name].output_table)
+            ]
+            if missing_outputs:
+                return FactorRunPlan(
+                    names,
+                    mode,
+                    effective_end,
+                    [],
+                    status="migration_required",
+                    message="; ".join(
+                        f"missing_output_table:{table}" for table in missing_outputs
+                    )
+                    + "; 请先初始化因子结果表DDL",
+                )
         task_plans: List[FactorTaskPlan] = []
         dates_by_task: Dict[str, List[date]] = {}
 

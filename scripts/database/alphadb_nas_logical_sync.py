@@ -55,6 +55,10 @@ from alphahome.common.config_manager import get_database_url
 LOGGER = logging.getLogger("alphadb_nas_logical_sync")
 
 STATE_FILE = Path.home() / ".alphahome" / "nas_logical_sync.json"
+# A rebuild validates its own subscription before promoting the new state.
+REBUILD_STATE = os.environ.get("ALPHAHOME_REBUILD_STATE")
+if REBUILD_STATE:
+    STATE_FILE = Path(REBUILD_STATE)
 HBA_BLOCK_BEGIN = "# BEGIN ALPHAHOME NAS LOGICAL SYNC"
 HBA_BLOCK_END = "# END ALPHAHOME NAS LOGICAL SYNC"
 
@@ -517,6 +521,9 @@ def ensure_replication_role(local_conn, state: SyncState, *, dry_run: bool) -> N
         )
         return
 
+    # A shadow build must never rotate a credential used by the live slot.
+    if REBUILD_STATE:
+        return
     statement = sql.SQL(
         "ALTER ROLE {} WITH LOGIN REPLICATION PASSWORD %s"
     ).format(sql.Identifier(state.replication_user))
@@ -628,6 +635,8 @@ def ensure_logical_slot(local_conn, slot_name: str, local_dbname: str, *, dry_ru
                 f"复制槽 {slot_name!r} 指向数据库 {row['database']!r}，不是 {local_dbname!r}。"
             )
         return
+    if REBUILD_STATE:
+        raise RuntimeError("构建槽已消失，拒绝创建偏离基线的新槽")
     exec_sql(
         local_conn,
         "SELECT * FROM pg_create_logical_replication_slot(%s, 'pgoutput')",
@@ -727,7 +736,7 @@ def ensure_subscription(
 ) -> None:
     row = fetchone(
         nas_conn,
-        "SELECT subname FROM pg_subscription WHERE subname = %s",
+        "SELECT subname FROM pg_subscription WHERE subname = %s AND subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())",
         [state.subscription_name],
     )
     if not row:
@@ -852,7 +861,7 @@ def wait_until_caught_up(
             FROM pg_subscription sub
             LEFT JOIN pg_stat_subscription stat
               ON stat.subid = sub.oid
-            WHERE sub.subname = %s
+            WHERE sub.subname = %s AND sub.subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())
             """,
             [target_lsn, subscription_name],
         )
@@ -1023,7 +1032,7 @@ def print_status(
         FROM pg_subscription sub
         LEFT JOIN pg_stat_subscription stat
           ON stat.subid = sub.oid
-        WHERE sub.subname = %s
+        WHERE sub.subname = %s AND sub.subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())
         """,
         [state.subscription_name],
     )
@@ -1090,6 +1099,8 @@ def bootstrap(args: argparse.Namespace) -> int:
         )
 
     if not can_reach(nas_host, nas_port):
+        if REBUILD_STATE:
+            raise RuntimeError("重建期间无法连接目标临时库")
         LOGGER.warning(
             "当前无法连接 NAS %s:%s。bootstrap 已完成本地配置，等能连 NAS 后再执行 sync-now。",
             nas_host,
@@ -1136,6 +1147,8 @@ def sync_now(args: argparse.Namespace) -> int:
     local_dbname = database_name_from_url(local_url)
 
     if not can_reach(nas_host, nas_port):
+        if REBUILD_STATE:
+            raise RuntimeError("重建期间无法连接目标临时库")
         LOGGER.warning("当前无法连接 NAS %s:%s，跳过本次同步。", nas_host, nas_port)
         return 0
 

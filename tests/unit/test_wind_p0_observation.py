@@ -87,6 +87,10 @@ async def test_full_partial_and_claimed_are_not_replayed(task):
     ]
     assert not await task.get_batch_list()
     assert "不完整" in task._smart_skip_reason
+    assert len(task._plan_review_issues) == 2
+    assert task._plan_states["bond_risk"] == "committed"
+    assert task._plan_states["global_value"] == "claimed_unfinished"
+    assert task._plan_states["global_value_jp"] == "claimed_unfinished"
     snapshots._request.assert_not_called()
 
 
@@ -200,3 +204,78 @@ def test_no_duplicate_overseas_cells():
         for c in ("SPX.GI", "HSI.HI", "NDX.GI", "HSTECH.HI", "HSCEI.HI", "N225.GI")
         for f in ("pe_ttm", "pb_lf", "dividendyield2")
     }
+
+
+@pytest.mark.asyncio
+async def test_partial_save_then_timeout_after_claim_is_not_retried(task, monkeypatch):
+    import pandas as pd
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    plan = m.wind_excel.snapshot_plan("bond_risk", END)
+    bond_df = pd.DataFrame(
+        [
+            dict(
+                group="bond_risk",
+                date=END.isoformat(),
+                code=c["code"],
+                field=c["field"],
+                value=1.5,
+                unit=c["unit"],
+                api=plan["api"],
+                observed_at=NOW.isoformat(),
+                provider_updated=None,
+            )
+            for c in plan["cells"]
+        ]
+    )
+    plugin = Mock(side_effect=[bond_df, TimeoutError("wind timeout")])
+    monkeypatch.setattr(m.wind_excel, "snapshot", plugin)
+
+    async def fake_fetch_one(sql, *args):
+        return {"obs_date": args[2]} if sql == m.CLAIM else None
+
+    saved = []
+
+    async def fake_save(data, stop_event=None, **kwargs):
+        saved.append(len(data))
+        return len(data)
+
+    task.db.fetch_one.side_effect = fake_fetch_one
+    monkeypatch.setattr(task, "_save_to_database", fake_save)
+    monkeypatch.setattr(
+        task,
+        "get_batch_list",
+        AsyncMock(
+            return_value=[
+                dict(profile="bond_risk", month_end=END, obs_date=END, cached=False),
+                dict(
+                    profile="global_value",
+                    month_end=END,
+                    obs_date=DATES["global_value"],
+                    cached=False,
+                ),
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        production.UnifiedTaskFactory,
+        "create_task_instance",
+        AsyncMock(return_value=task),
+    )
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    assert outcome["status"] == "partial_success"
+    assert outcome["attempts"] == 1
+    assert outcome["result"]["rows"] == 4
+    assert outcome["result"]["saved_batches"] == 1
+    assert outcome["result"]["failed_batches"] == 1
+    assert saved == [4]
+    assert plugin.call_count == 2  # bond_risk once, global_value once (quota preserved)

@@ -30,6 +30,42 @@ def test_g_discovery_and_quality(isolated_database_url):
 
     try:
         with db.cursor() as q:
+            q.execute("SAVEPOINT no_g_table")
+            q.execute("CREATE SCHEMA IF NOT EXISTS factors")
+            q.execute(
+                (
+                    Path(__file__).resolve().parents[2]
+                    / "alphahome/factors/database/create_factor_governance_tables.sql"
+                ).read_text(encoding="utf-8")
+            )
+            q.execute(
+                "CREATE TABLE factors.p_factor (ts_code varchar(20), calc_date date)"
+            )
+            assert repo.historical_g_recovery_dates(date(2004, 2, 7), 730) == []
+            from alphahome.factors.coordinator import FactorCoordinator
+
+            class PlanDB:
+                def _get_sync_connection(self):
+                    return db
+
+                def fetch_sync(self, query, params=None):
+                    with db.cursor(cursor_factory=RealDictCursor) as cur:
+                        cur.execute(query, params)
+                        return cur.fetchall()
+
+                def fetch_val_sync(self, query, params=None):
+                    with db.cursor() as cur:
+                        cur.execute(query, params)
+                        row = cur.fetchone()
+                        return row[0] if row else None
+
+            plan = FactorCoordinator(PlanDB()).plan(
+                ["factor_g"], mode="smart", expand_dependencies=False
+            )
+            assert plan.status == "migration_required"
+            assert "factors.g_factor" in plan.message
+            q.execute("ROLLBACK TO SAVEPOINT no_g_table")
+
             q.execute("""
                 CREATE SCHEMA IF NOT EXISTS factors;
                 CREATE TABLE factors.factor_run_date (

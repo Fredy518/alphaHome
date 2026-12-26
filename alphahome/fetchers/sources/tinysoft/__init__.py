@@ -16,6 +16,7 @@ from .tinysoft_api import (
     TinySoftAuthError,
     TinySoftDependencyError,
     TinySoftRateLimitError,
+    TinySoftTransientError,
 )
 from .tinysoft_opi_api import TinySoftOPIAPI
 from .tinysoft_task import TinySoftTask
@@ -26,6 +27,7 @@ __all__ = [
     "TinySoftAuthError",
     "TinySoftDependencyError",
     "TinySoftRateLimitError",
+    "TinySoftTransientError",
     "TinySoftOPIAPI",
     "TinySoftTask",
 ]

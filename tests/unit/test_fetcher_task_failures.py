@@ -407,3 +407,620 @@ async def test_fetch_error_is_classified_but_ambiguous_save_error_is_not(monkeyp
     assert first["status"] == second["status"] == "error"
     assert first["retryable"] is True
     assert second["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_streaming_batch1_transient_failure_retries_within_budget(monkeypatch):
+    from unittest.mock import AsyncMock
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    calls = {"count": 0}
+
+    class Batch1TransientFetcher(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def fetch_batch(self, params, stop_event=None):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise TimeoutError("batch 1 down")
+            return await super().fetch_batch(params, stop_event)
+
+    db = _StreamingDB()
+    task = Batch1TransientFetcher(
+        db_connection=db,
+        update_type=UpdateTypes.SMART,
+        task_config={
+            "stream_batches": True,
+            "stream_update_types": ["smart"],
+            "concurrent_limit": 1,
+            "stream_save_batch_size": 1,
+            "max_retries": 1,
+            "continue_on_stream_batch_failure": False,
+        },
+    )
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    assert outcome["status"] == "success"
+    assert outcome["attempts"] == 2
+    assert outcome["result"]["rows"] == 3
+    assert factory.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_streaming_non_continue_after_commit_resumes_remaining_and_protects_batch1(monkeypatch):
+    from collections import Counter
+    from unittest.mock import AsyncMock
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    fetches = Counter()
+    commits = Counter()
+
+    class CountingDB(_StreamingDB):
+        async def upsert(self, df, target, conflict_columns, update_columns, timestamp_column=None):
+            commits[df["batch"].item()] += 1
+            return await super().upsert(df, target, conflict_columns, update_columns, timestamp_column)
+
+    class Batch2TransientOnceFetcher(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def fetch_batch(self, params, stop_event=None):
+            batch = params["batch"]
+            fetches[batch] += 1
+            if batch == 2 and fetches[batch] == 1:
+                raise TimeoutError("batch 2 down once")
+            return await super().fetch_batch(params, stop_event)
+
+    db = CountingDB()
+    task = Batch2TransientOnceFetcher(
+        db_connection=db,
+        update_type=UpdateTypes.SMART,
+        task_config={
+            "stream_batches": True,
+            "stream_update_types": ["smart"],
+            "concurrent_limit": 1,
+            "stream_save_batch_size": 1,
+            "max_retries": 1,
+            "continue_on_stream_batch_failure": False,
+        },
+    )
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    assert outcome["status"] == "success"
+    assert outcome["attempts"] == 2
+    assert factory.await_count == 1
+    assert fetches == {1: 1, 2: 2, 3: 1}
+    assert commits == {1: 1, 2: 1, 3: 1}
+    assert outcome["result"]["rows"] == 3
+    assert outcome["result"]["saved_batches"] == 3
+    assert outcome["result"]["failed_batches"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persistent,permanent", [(True, False), (False, True)])
+async def test_streaming_non_continue_exhausted_or_permanent_preserves_batch1(
+    monkeypatch, persistent, permanent
+):
+    from collections import Counter
+    from unittest.mock import AsyncMock
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    fetches = Counter()
+
+    class Batch2FailFetcher(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def fetch_batch(self, params, stop_event=None):
+            batch = params["batch"]
+            fetches[batch] += 1
+            if batch == 2:
+                raise (ValueError("bad payload") if permanent else TimeoutError("always down"))
+            return await super().fetch_batch(params, stop_event)
+
+    db = _StreamingDB()
+    task = Batch2FailFetcher(
+        db_connection=db,
+        update_type=UpdateTypes.SMART,
+        task_config={
+            "stream_batches": True,
+            "stream_update_types": ["smart"],
+            "concurrent_limit": 1,
+            "stream_save_batch_size": 1,
+            "max_retries": 1,
+            "continue_on_stream_batch_failure": False,
+        },
+    )
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    assert fetches[1] == 1
+    assert fetches[3] == 0
+    assert outcome["result"]["rows"] == 1
+    assert outcome["result"]["saved_batches"] == 1
+    assert outcome["result"]["failed_batches"] == 2
+    if permanent:
+        assert outcome["attempts"] == 1
+        assert outcome["result"]["retryable"] is False
+    else:
+        assert outcome["attempts"] == 3
+        assert outcome["status"] == "partial_success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["committed", "not_committed", "ambiguous"])
+async def test_streaming_ambiguous_save_checks_commit_state_before_replay(
+    monkeypatch, verdict
+):
+    from collections import Counter
+    from unittest.mock import AsyncMock
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    fetches = Counter()
+    saves = Counter()
+    verifies = Counter()
+
+    class AmbiguousSaveDB(_StreamingDB):
+        async def upsert(self, df, target, conflict_columns, update_columns, timestamp_column=None):
+            batch_num = df["batch"].item()
+            saves[batch_num] += 1
+            if batch_num == 2 and saves[batch_num] == 1:
+                raise TimeoutError("ack lost on batch 2")
+            return await super().upsert(df, target, conflict_columns, update_columns, timestamp_column)
+
+        async def verify_saved_rows(self, data, table_name, primary_keys):
+            verifies[data["batch"].item()] += 1
+            return verdict
+
+    class ThreeBatchFetcher(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def fetch_batch(self, params, stop_event=None):
+            fetches[params["batch"]] += 1
+            return await super().fetch_batch(params, stop_event)
+
+    db = AmbiguousSaveDB()
+    task = ThreeBatchFetcher(
+        db_connection=db,
+        update_type=UpdateTypes.SMART,
+        task_config={
+            "stream_batches": True,
+            "stream_update_types": ["smart"],
+            "concurrent_limit": 1,
+            "stream_save_batch_size": 1,
+            "max_retries": 1,
+            "continue_on_stream_batch_failure": False,
+        },
+    )
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    assert verifies == {2: 1}
+    assert fetches[1] == 1
+    assert saves[1] == 1
+    if verdict == "committed":
+        assert outcome["status"] == "success"
+        assert outcome["attempts"] == 2
+        assert fetches == {1: 1, 2: 1, 3: 1}
+        assert saves == {1: 1, 2: 1, 3: 1}
+        assert outcome["result"]["rows"] == 3
+        assert outcome["result"]["saved_batches"] == 3
+        assert outcome["result"]["failed_batches"] == 0
+    elif verdict == "not_committed":
+        assert outcome["status"] == "success"
+        assert outcome["attempts"] == 2
+        assert fetches == {1: 1, 2: 2, 3: 1}
+        assert saves == {1: 1, 2: 2, 3: 1}
+        assert outcome["result"]["rows"] == 3
+        assert outcome["result"]["saved_batches"] == 3
+        assert outcome["result"]["failed_batches"] == 0
+    else:
+        assert outcome["attempts"] == 1
+        assert outcome["result"]["commit_state"] == "ambiguous"
+        assert outcome["result"]["retryable"] is False
+        assert outcome["result"]["rows"] == 1
+        assert outcome["result"]["saved_batches"] == 1
+        assert outcome["result"]["failed_batches"] == 2
+        assert fetches == {1: 1, 2: 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_tinysoft", [False, True])
+@pytest.mark.parametrize("verdict", ["committed", "not_committed"])
+@pytest.mark.parametrize("concurrency", [1, 2])
+async def test_permanent_failure_not_replayed_when_resuming_save_timeout_gap(
+    monkeypatch, use_tinysoft, verdict, concurrency
+):
+    from collections import Counter
+    from unittest.mock import AsyncMock
+    from alphahome.fetchers.tasks.tinysoft_p0_base import TinySoftP0InfoArrayTask
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    import asyncio
+    started, finished = asyncio.Event(), asyncio.Event()
+    fetches = Counter()
+    saves = Counter()
+    verifies = Counter()
+
+    class ComboDB(_StreamingDB):
+        async def upsert(self, df, target, conflict_columns, update_columns, timestamp_column=None):
+            batch_num = df["batch"].item()
+            saves[batch_num] += 1
+            if batch_num == 2 and saves[batch_num] == 1:
+                if concurrency > 1:
+                    started.set()
+                    await asyncio.wait_for(finished.wait(), timeout=3)
+                    await asyncio.sleep(0)
+                raise TimeoutError("save ack timeout on batch 2")
+            return await super().upsert(df, target, conflict_columns, update_columns, timestamp_column)
+
+        async def verify_saved_rows(self, data, table_name, primary_keys, save_exc=None):
+            verifies[data["batch"].item()] += 1
+            return verdict
+
+    class GenericCombo(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def fetch_batch(self, params, stop_event=None):
+            batch = params["batch"]
+            fetches[batch] += 1
+            if batch == 1:
+                if concurrency > 1:
+                    await asyncio.wait_for(started.wait(), timeout=3)
+                    finished.set()
+                raise ValueError("permanent bad batch 1")
+            return await super().fetch_batch(params, stop_event)
+
+    class TinySoftCombo(TinySoftP0InfoArrayTask):
+        name = "tinysoft_combo_resume"
+        table_name = "tinysoft_combo_resume"
+        primary_keys = ["batch"]
+        schema_def = {
+            "batch": {"type": "INTEGER", "constraints": "NOT NULL"},
+            "value": {"type": "INTEGER"},
+        }
+        default_stream_batches = True
+        default_stream_update_types = (UpdateTypes.SMART,)
+        default_continue_on_stream_batch_failure = True
+
+        def supports_incremental_update(self):
+            return True
+
+        async def get_batch_list(self, **kwargs):
+            return [1, 2, 3]
+
+        async def prepare_params(self, batch):
+            return {"batch": batch}
+
+        async def fetch_batch(self, params, stop_event=None):
+            batch = params["batch"]
+            fetches[batch] += 1
+            if batch == 1:
+                if concurrency > 1:
+                    await asyncio.wait_for(started.wait(), timeout=3)
+                    finished.set()
+                raise ValueError("permanent bad batch 1")
+            return pd.DataFrame({"batch": [batch], "value": [batch * 10]})
+
+    db = ComboDB()
+    if use_tinysoft:
+        task = TinySoftCombo(
+            db_connection=db,
+            api=AsyncMock(),
+            update_type=UpdateTypes.SMART,
+            task_config={
+                "stream_batches": True,
+                "stream_update_types": ["smart"],
+                "concurrent_limit": concurrency,
+                "stream_save_batch_size": 1,
+                "max_retries": 1,
+                "continue_on_stream_batch_failure": True,
+            },
+        )
+    else:
+        task = GenericCombo(
+            db_connection=db,
+            update_type=UpdateTypes.SMART,
+            task_config={
+                "stream_batches": True,
+                "stream_update_types": ["smart"],
+                "concurrent_limit": concurrency,
+                "stream_save_batch_size": 1,
+                "max_retries": 1,
+                "continue_on_stream_batch_failure": True,
+            },
+        )
+
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+        batch_ok = runner.evaluate_batch([task.name], [outcome])
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    # Batch 1 permanent failure MUST be called only once and never replayed
+    assert fetches[1] == 1
+    assert saves[1] == 0
+    assert verifies == {2: 1}
+    assert fetches[3] == 1
+    assert saves[3] == 1
+    if verdict == "committed":
+        assert fetches[2] == 1
+        assert saves[2] == 1
+    else:
+        assert fetches[2] == 2
+        assert saves[2] == 2
+    assert outcome["attempts"] == 2
+    assert outcome["status"] == "partial_success"
+    assert outcome["result"]["rows"] == 2
+    assert outcome["result"]["saved_batches"] == 2
+    assert outcome["result"]["failed_batches"] == 1
+    assert batch_ok is False
+    assert runner.batch_outcome["blocking_tasks"] == [task.name]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ambiguous", [False, True])
+async def test_pending_review_item_deduplicated_across_retry_and_blocks_batch(monkeypatch, ambiguous):
+    from collections import Counter
+    from unittest.mock import AsyncMock
+    from alphahome.common.collection_receipt import task_receipt
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    fetches = Counter()
+
+    class ReviewAndRetryTask(_StreamingBatchFetcherTask):
+        name = "review_and_retry_task"
+
+        def supports_incremental_update(self):
+            return True
+
+        async def get_batch_list(self, **kwargs):
+            issue = "series_x 2026-11-30 今日已有占位但未入库，请核查"
+            self._plan_review_issues = [issue]
+            self._plan_review_items = [
+                {"task": self.name, "key": "series_x:2026-11-30", "message": issue}
+            ]
+            return [1]
+
+        async def fetch_batch(self, params, stop_event=None):
+            fetches[params["batch"]] += 1
+            if not ambiguous and fetches[params["batch"]] == 1:
+                raise TimeoutError("transient timeout on attempt 1")
+            return await super().fetch_batch(params, stop_event)
+
+    class UncertainDB(_StreamingDB):
+        async def upsert(self, *args, **kwargs):
+            raise TimeoutError("save result unknown")
+
+    db = UncertainDB() if ambiguous else _StreamingDB()
+    task = ReviewAndRetryTask(
+        db_connection=db,
+        update_type=UpdateTypes.SMART,
+        task_config={
+            "stream_batches": True,
+            "stream_update_types": ["smart"],
+            "concurrent_limit": 1,
+            "stream_save_batch_size": 1,
+            "max_retries": 1,
+            "continue_on_stream_batch_failure": True,
+        },
+    )
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+        batch_ok = runner.evaluate_batch([task.name], [outcome])
+        receipt = task_receipt(outcome)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    if ambiguous:
+        assert fetches == {1: 1}
+        assert not batch_ok
+        assert receipt["commit_state"] == "ambiguous"
+        assert receipt["pending_review_count"] == 1
+        assert receipt["failed_batches"] == 2
+        assert outcome["result"]["runtime_failed_batches"] == 1
+        return
+    assert fetches == {1: 2}
+    assert outcome["attempts"] == 2
+    assert outcome["status"] == "partial_success"
+    assert outcome["result"]["rows"] == 1
+    assert outcome["result"]["saved_batches"] == 1
+    assert outcome["result"]["pending_review_count"] == 1
+    assert outcome["result"]["failed_batches"] == 1
+    assert len(outcome["result"]["pending_review_items"]) == 1
+    assert receipt["pending_review_count"] == 1
+    assert receipt["failed_batches"] == 1
+    assert batch_ok is False
+    assert runner.batch_outcome["blocking_tasks"] == [task.name]
+
+
+@pytest.mark.asyncio
+async def test_empty_select_without_termination_proof_returns_ambiguous():
+    class BareEmptyDB(_StreamingDB):
+        async def fetch(self, sql, *args):
+            return []
+
+    task = _StreamingBatchFetcherTask(
+        db_connection=BareEmptyDB(), update_type=UpdateTypes.FULL
+    )
+    frame = pd.DataFrame({"batch": [2], "value": [20]})
+    verdict = await task._verify_stream_save_commit(
+        frame, [2], save_exc=TimeoutError("ack lost")
+    )
+    assert verdict == "ambiguous"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["cancel", "save_error"])
+async def test_resume_preserves_all_committed_rows_on_cancel_or_save_failure(monkeypatch, mode):
+    import asyncio
+    from collections import Counter
+    from unittest.mock import AsyncMock
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    fetches = Counter()
+
+    class PartialResumeDB(_StreamingDB):
+        async def upsert(self, df, target, conflict_columns, update_columns, timestamp_column=None):
+            batch_num = df["batch"].item()
+            if mode == "save_error" and batch_num == 3:
+                raise TimeoutError("db save lost")
+            return await super().upsert(df, target, conflict_columns, update_columns, timestamp_column)
+
+    class ResumeEdgeFetcher(_StreamingBatchFetcherTask):
+        def supports_incremental_update(self):
+            return True
+
+        async def fetch_batch(self, params, stop_event=None):
+            batch = params["batch"]
+            fetches[batch] += 1
+            if batch in (2, 3) and fetches[batch] == 1:
+                raise TimeoutError("initial transient")
+            if mode == "cancel" and batch == 3 and fetches[batch] == 2:
+                raise asyncio.CancelledError("stop during resume")
+            return await super().fetch_batch(params, stop_event)
+
+    db = PartialResumeDB()
+    task = ResumeEdgeFetcher(
+        db_connection=db,
+        update_type=UpdateTypes.SMART,
+        task_config={
+            "stream_batches": True,
+            "stream_update_types": ["smart"],
+            "concurrent_limit": 1,
+            "stream_save_batch_size": 1,
+            "max_retries": 1,
+            "continue_on_stream_batch_failure": True,
+        },
+    )
+    factory = AsyncMock(return_value=task)
+    monkeypatch.setattr(production.UnifiedTaskFactory, "create_task_instance", factory)
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(task.name)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    assert fetches[1] == 1  # Batch 1 never re-fetched
+    assert outcome["attempts"] == 2
+    assert outcome["result"]["rows"] == 2  # Batch 1 + Batch 2 committed
+    assert outcome["result"]["saved_batches"] == 2
+    assert outcome["result"]["failed_batches"] >= 1
+    assert outcome["status"] == ("cancelled" if mode == "cancel" else "partial_success")
+
+
+@pytest.mark.asyncio
+async def test_tinysoft_task_resume_closes_api_resource():
+    from unittest.mock import AsyncMock
+    from alphahome.fetchers.sources.tinysoft.tinysoft_task import TinySoftTask
+
+    class DummyTinySoft(TinySoftTask):
+        name = "dummy_ts_resume"
+        table_name = "dummy_ts_resume"
+        primary_keys = ["batch"]
+
+        async def get_batch_list(self, **kwargs):
+            return [1]
+
+        async def fetch_batch(self, params, stop_event=None):
+            return pd.DataFrame()
+
+    api = AsyncMock()
+    api.close = AsyncMock()
+    task = DummyTinySoft(db_connection=_StreamingDB(), api=api)
+    task._stream_retry_state = ([1], {})
+    await task.resume_failed_stream_batches()
+    api.close.assert_awaited_once()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("previous", [2_000_000_000, 2_000_000_001])
+async def test_row_equality_and_idle_pid_are_not_commit_evidence(previous):
+    class OldRowDB(_StreamingDB):
+        last_write_backend_pid = 12345
+
+        async def fetch(self, sql, *args):
+            if "pg_stat_activity" in sql:
+                return [{"state": "idle", "xact_start": None}]
+            return [{"batch": 2, "value": previous}]
+
+    task = _StreamingBatchFetcherTask(db_connection=OldRowDB(), update_type=UpdateTypes.FULL)
+    frame = pd.DataFrame({"batch": [2], "value": [2_000_000_001]})
+    verdict = await task._verify_stream_save_commit(frame, [2], save_exc=TimeoutError())
+    assert verdict == "ambiguous"
+
+
+@pytest.mark.asyncio
+async def test_stream_verification_never_uses_setup_commit_or_partial_write():
+    from alphahome.common.stream_commit import WriteEvidence
+    from unittest.mock import AsyncMock
+
+    db = _StreamingDB()
+    db.fetch = AsyncMock(return_value=[{"outcome": "committed"}])
+    task = _StreamingBatchFetcherTask(db_connection=db, update_type=UpdateTypes.FULL)
+    error = TimeoutError()
+    frame = pd.DataFrame({"batch": [2], "value": [20]})
+    for evidence in (WriteEvidence(["123"]), WriteEvidence(["123", "124"], error)):
+        verdict = await task._verify_stream_save_commit(
+            frame, [2], save_exc=error, evidence=evidence,
+        )
+        assert verdict == "ambiguous"
+    db.fetch.assert_not_called()

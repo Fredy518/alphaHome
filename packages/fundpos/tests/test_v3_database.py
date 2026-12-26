@@ -321,3 +321,106 @@ def test_publish_cli_uses_existing_canonical_run_and_real_status(monkeypatch, se
     result = cli.execute(args)
     assert result == {"status": "reused", "run_id": "stored", "is_current": True,
                       "requested_run_id": "request", "product_scope_sha256": "scope"}
+
+
+def test_fixed_income_preflight_rejects_empty_missing_product_and_missing_primary(
+    settings, tmp_path
+):
+    def build(name, *, products=("F",), primary="net", scenarios_df=None):
+        run = make_run(tmp_path / name, settings)
+        rows = []
+        for p in products:
+            row = {
+                "fund_code": p,
+                "master_code": p,
+                "fund_name": f"产品{p}",
+                "category": "偏股混合",
+                "valuation_date": "2024-06-28",
+                "status": "ok",
+                "reason": None,
+                "aum": 100.0,
+                "primary_scenario": primary,
+                **dict.fromkeys(FIXED_INCOME_OUTPUTS, 0.0),
+            }
+            row["cash"] = 1.0
+            rows.append(row)
+        atomic_parquet(run / "estimates.parquet", pd.DataFrame(rows))
+        aggregates = pd.read_parquet(run / "aggregates.parquet")
+        for asset in FIXED_INCOME_OUTPUTS:
+            if asset not in aggregates:
+                aggregates[asset] = None
+        atomic_parquet(run / "aggregates.parquet", aggregates)
+        manifest = json.loads((run / "manifest.json").read_text(encoding="utf8"))
+        manifest["model_family"] = "fixed_income_plus"
+        atomic_json(run / "manifest.json", manifest)
+        if scenarios_df is not None:
+            atomic_parquet(run / "scenarios.parquet", scenarios_df)
+        return run
+
+    db = FundposDatabase(settings)
+    # Zero-row scenarios.parquet
+    zero_run = build(
+        "zero",
+        scenarios_df=pd.DataFrame(
+            columns=["fund_code", "master_code", "valuation_date", "scenario", "cash"]
+        ),
+    )
+    with pytest.raises(DataUnavailable, match="non-empty"):
+        db.preflight_run(zero_run)
+
+    # Missing covered product
+    miss_prod = build(
+        "miss-prod",
+        products=("F1", "F2"),
+        scenarios_df=pd.DataFrame(
+            [
+                {
+                    "fund_code": "F1",
+                    "master_code": "F1",
+                    "valuation_date": "2024-06-28",
+                    "scenario": "net",
+                    "cash": 1.0,
+                }
+            ]
+        ),
+    )
+    with pytest.raises(DataUnavailable, match="covered products"):
+        db.preflight_run(miss_prod)
+
+    # Blank / missing primary_scenario
+    blank_prim = build(
+        "blank-prim",
+        primary="   ",
+        scenarios_df=pd.DataFrame(
+            [
+                {
+                    "fund_code": "F",
+                    "master_code": "F",
+                    "valuation_date": "2024-06-28",
+                    "scenario": "net",
+                    "cash": 1.0,
+                }
+            ]
+        ),
+    )
+    with pytest.raises(DataUnavailable, match="primary"):
+        db.preflight_run(blank_prim)
+
+    # All-NaN primary scenario exposures
+    nan_prim = build(
+        "nan-prim",
+        primary="net",
+        scenarios_df=pd.DataFrame(
+            [
+                {
+                    "fund_code": "F",
+                    "master_code": "F",
+                    "valuation_date": "2024-06-28",
+                    "scenario": "net",
+                    "cash": float("nan"),
+                }
+            ]
+        ),
+    )
+    with pytest.raises(DataUnavailable, match="primary"):
+        db.preflight_run(nan_prim)

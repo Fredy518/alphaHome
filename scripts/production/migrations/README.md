@@ -1,5 +1,7 @@
 # 生产数据库迁移顺序
 
+迁移校验使用原始 SQL 字节。主库及 FundPos 迁移默认用 LF 检出。已部署的 `20261224_g_factor_quality.sql` 有一行使用 CRLF，根目录 `.gitattributes` 将该文件按原始字节保存。请勿对已执行的文件批量改行尾。出现校验差异时先比较 Git 原始文件与迁移账本，不能修改账本来跳过校验。另见[本次生产迁移和验证记录](../../../docs/development/production-migration-verification-20261226.md)。
+
 `manifest.json` 是本目录的执行清单。`depends_on` 指定本目录内的先决迁移，`requires` 列出其他数据域应先提供的关系和列，`creates` 用于阻断未登记对象，`touches` 记录会被后续步骤改变的关系。安装器按依赖拓扑排序，相互独立的步骤按清单顺序执行。只选择一个目标时，只加入该目标依赖的步骤。
 
 ## 依赖与检查

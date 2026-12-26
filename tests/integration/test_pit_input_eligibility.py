@@ -27,7 +27,8 @@ def test_only_current_eligible_input_gaps_block_p(isolated_database_url, missing
             ts_code text, end_date date, ann_date date, data_source text, tot_assets numeric
         );
         CREATE TABLE pit.pit_financial_indicators (
-            ts_code text, end_date date, ann_date date, data_source text, calculation_status text, data_quality text
+            ts_code text, end_date date, ann_date date, data_source text, calculation_status text, data_quality text,
+            gpa_ttm numeric, roe_excl_ttm numeric, roa_excl_ttm numeric
         );
         CREATE TABLE tushare.stock_basic (ts_code text PRIMARY KEY, list_date date, delist_date date);
         INSERT INTO pit.pit_income_quarterly
@@ -42,7 +43,7 @@ def test_only_current_eligible_input_gaps_block_p(isolated_database_url, missing
           SELECT code, CASE WHEN code='N' THEN '2026-10-01'::date ELSE '2020-01-01'::date END,
                  CASE WHEN code='D' THEN '2026-08-01'::date END
           FROM unnest(ARRAY['F','D','U','B','N','X']) code;
-        INSERT INTO pit.pit_financial_indicators VALUES ('F','2026-06-30','2026-08-30','report','success','high');
+        INSERT INTO pit.pit_financial_indicators VALUES ('F','2026-06-30','2026-08-30','report','success','high',0.2,12.0,6.0);
     """)
     try:
         if missing_eligible:

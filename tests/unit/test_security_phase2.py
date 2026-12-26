@@ -228,7 +228,10 @@ def test_dump_metadata_and_child_arguments(tmp_path, monkeypatch):
     connection.cursor.return_value.__enter__.return_value.fetchone.return_value = (
         "custom", "0/1", "snapshot", "pgoutput")
     monkeypatch.setattr(rebuild, "open_connection", Mock(return_value=connection))
-    run = Mock(side_effect=lambda *a, **kw: (tmp_path / "dump").mkdir(exist_ok=True))
+    def mock_dump(*args, **kwargs):
+        (tmp_path / "dump").mkdir(exist_ok=True)
+        (tmp_path / "dump" / "toc.dat").write_bytes(b"PGDMP")
+    run = Mock(side_effect=mock_dump)
     monkeypatch.setattr(rebuild, "run_subprocess", run)
     rebuild.create_slot_and_dump(local_url=DSN, slot_name="custom", dump_dir=tmp_path / "dump",
                                  dump_jobs=2, compress_level=0, pg_dump_bin="pg_dump", verbose=True)
@@ -284,3 +287,65 @@ def test_replication_names_and_hba():
     assert "::1/128" in sync.local_replication_hba_lines("::1", "alpha", "role")[0]
     with pytest.raises(ValueError):
         rebuild.pg_options(DSN + "&host=another.invalid")
+
+
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ('invalid LC_COLLATE locale name: "zh_CN.UTF-8"', True),
+        ('invalid LC_CTYPE locale name: "en_US.UTF-8"', True),
+        ("invalid locale name: \"nonexistent\"", True),
+        ("invalid ICU locale: \"bad\"", True),
+        ("could not open collator for locale \"zh_CN\"", True),
+        ("new collation (C) is incompatible with the collation of the template database", True),
+        ("locale provider icu not supported on this platform", True),
+        ('"INVALID_ENCODING_XYZ" is not a valid encoding name', False),
+        ("permission denied to create database", False),
+        ('database "foo" does not exist', False),
+    ],
+)
+def test_nas_locale_compat_error_classification(message, expected):
+    import psycopg2
+
+    assert rebuild.is_locale_compat_error(psycopg2.Error(message)) is expected
+
+
+def test_build_slot_name_and_dump_verification(tmp_path, monkeypatch):
+    base = "a" * 63
+    build = rebuild.make_build_slot_name(base)
+    assert build != base and len(build) <= 63
+    rebuild.validate_names(build)
+
+    dump = tmp_path / "dump"
+    dump.mkdir()
+    (dump / "toc.dat").touch()
+    rebuild.write_meta(
+        dump,
+        {
+            "source_id": rebuild.source_id(DSN),
+            "slot_name": "other_slot",
+            "consistent_point": "0/1",
+        },
+    )
+    with pytest.raises(ValueError, match="不匹配"):
+        rebuild.verify_dump_matches_slot(DSN, dump, "expected_slot")
+
+def test_build_lost_directory_race_cannot_erase_winner(monkeypatch, tmp_path):
+    dest = tmp_path / "shared"
+    original_mkdir = type(dest).mkdir
+    def concurrent_mkdir(path, *args, **kwargs):
+        if path == dest and not path.exists():
+            original_mkdir(path)
+            (path / "winner").write_bytes(b"keep")
+        return original_mkdir(path, *args, **kwargs)
+    monkeypatch.setattr(type(dest), "mkdir", concurrent_mkdir)
+    conn = MagicMock()
+    def lose(*_):
+        dest.mkdir(exist_ok=True)
+        raise RuntimeError("duplicate slot")
+    conn.cursor.return_value.__enter__.return_value.execute.side_effect = lose
+    monkeypatch.setattr(rebuild, "open_connection", Mock(return_value=conn))
+    with pytest.raises((FileExistsError, RuntimeError)):
+        rebuild.create_slot_and_dump(local_url=DSN, slot_name="custom", dump_dir=dest,
+                                     dump_jobs=1, compress_level=0, pg_dump_bin="unused", verbose=False)
+    assert (dest / "winner").read_bytes() == b"keep"

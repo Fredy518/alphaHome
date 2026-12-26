@@ -6,8 +6,8 @@ AlphaDB 本机 -> NAS 并行基线重建脚本。
 流程：
 1. 在本机创建 logical replication slot，并导出与该 slot 对齐的 snapshot。
 2. 使用 pg_dump directory format + 并行 worker 导出该 snapshot 的整库基线。
-3. 在 NAS 上 drop/recreate alphadb，并使用 pg_restore 并行恢复。
-4. 复用现有 logical sync 脚本创建 subscription，并追平 snapshot 之后的增量。
+3. 校验全量文件，在 NAS 临时库恢复并追平增量，保留原库和订阅。
+4. 在同一事务交换库名，核验成功后仅退役原订阅实际绑定的槽。
 
 设计目标：
 - 比串行 pg_dump | psql 更快。
@@ -17,17 +17,21 @@ AlphaDB 本机 -> NAS 并行基线重建脚本。
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import socket
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -40,6 +44,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from alphahome.common.config_manager import get_database_url
 from alphahome.common.run_models import fingerprint
+from scripts.database import alphadb_nas_logical_sync as sync
 
 LOGGER = logging.getLogger("alphadb_nas_parallel_rebuild")
 
@@ -205,10 +210,11 @@ def pg_environment(dsn: str):
         yield env
 
 
-def run_subprocess(cmd: list[str], *, label: str, dsn: str | None = None) -> None:
+def run_subprocess(cmd: list[str], *, label: str, dsn: str | None = None,
+                   child_env: dict | None = None) -> None:
     LOGGER.info("开始执行 %s", label)
     if dsn is None:
-        completed = subprocess.run(cmd, check=False)
+        completed = subprocess.run(cmd, check=False, env=child_env)
     else:
         with pg_environment(dsn) as env:
             completed = subprocess.run(cmd, check=False, env=env)
@@ -273,13 +279,21 @@ def database_exists(dsn: str) -> bool:
 
 
 def is_locale_compat_error(exc: psycopg2.Error) -> bool:
-    message = str(exc)
+    message = str(exc).lower()
     return any(
         needle in message
         for needle in (
-            "invalid LC_COLLATE locale name",
+            "invalid lc_collate",
+            "invalid lc_ctype",
             "invalid locale name",
-            "invalid ICU locale",
+            "invalid icu locale",
+            "could not open collator",
+            "locale provider",
+            "does not match locale",
+            "incompatible locale",
+            "cannot use icu",
+            "new collation",
+            "not supported on this platform",
         )
     )
 
@@ -320,7 +334,7 @@ def drop_subscription_if_exists(nas_db_url: str, subscription_name: str) -> None
     with connection_scope(nas_db_url) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT 1 FROM pg_subscription WHERE subname = %s",
+                "SELECT 1 FROM pg_subscription WHERE subname = %s AND subdbid = (SELECT oid FROM pg_database WHERE datname=current_database())",
                 [subscription_name],
             )
             if not cur.fetchone():
@@ -330,6 +344,86 @@ def drop_subscription_if_exists(nas_db_url: str, subscription_name: str) -> None
             cur.execute(sql.SQL("ALTER SUBSCRIPTION {} SET (slot_name = NONE)").format(name))
             cur.execute(sql.SQL("DROP SUBSCRIPTION {}").format(name))
             LOGGER.info("已删除旧 subscription: %s", subscription_name)
+
+
+def make_build_slot_name(base_slot: str) -> str:
+    suffix = f"_build_{secrets.token_hex(4)}"
+    prefix = base_slot[: 63 - len(suffix)].rstrip("_")
+    candidate = f"{prefix}{suffix}"
+    if candidate == base_slot:
+        candidate = f"b_{secrets.token_hex(4)}{suffix}"[:63]
+    validate_names(candidate)
+    return candidate
+
+
+def slot_exists(local_url: str, slot_name: str) -> bool:
+    with connection_scope(local_url) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM pg_replication_slots WHERE slot_name = %s",
+            [slot_name],
+        )
+        return cur.fetchone() is not None
+
+
+def drop_slot_if_exists(
+    local_url: str, slot_name: str, *, wait_seconds: float = 0.0
+) -> None:
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while True:
+        with connection_scope(local_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT active, database = current_database() AND plugin = 'pgoutput'
+                FROM pg_replication_slots
+                WHERE slot_name = %s
+                """,
+                [slot_name],
+            )
+            row = cur.fetchone()
+            if not row:
+                return
+            if not row[1]:
+                raise RuntimeError("拒绝删除其他数据库或插件的复制槽")
+            if not row[0]:
+                cur.execute("SELECT pg_drop_replication_slot(%s)", [slot_name])
+                LOGGER.info("已删除 logical slot: %s", slot_name)
+                return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"复制槽 {slot_name!r} 当前为 active，无法删除")
+        time.sleep(0.2)
+
+
+def dump_manifest(directory: Path) -> dict:
+    """Bind every payload to this export. Empty tables may have empty data files."""
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("导出目录完整性校验失败")
+    files = {}
+    for part in directory.iterdir():
+        if part.is_symlink() or not part.is_file():
+            raise ValueError("导出目录包含未受管文件")
+        if part.name == META_FILE:
+            continue
+        with part.open("rb") as stream:
+            files[part.name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if "toc.dat" not in files or not (directory / "toc.dat").stat().st_size:
+        raise ValueError("导出目录缺少完整目录文件")
+    return files
+
+
+def verify_dump_matches_slot(local_url: str, dump_dir: Path, slot_name: str) -> dict:
+    meta = read_meta(dump_dir)
+    if (
+        "local_url" in meta
+        or meta.get("source_id") != source_id(local_url)
+        or meta.get("slot_name") != slot_name
+        or meta.get("plugin") != "pgoutput"
+        or not (dump_dir / "toc.dat").is_file()
+    ):
+        raise ValueError("旧版或不匹配的 dump，不允许复用或切换")
+    if not meta.get("files") or dump_manifest(dump_dir) != meta["files"]:
+        raise ValueError("导出完整性校验失败，缺失清单、文件缺失或内容变化")
+    ensure_reuse_slot_exists(local_url, slot_name, meta["consistent_point"])
+    return meta
 
 
 def create_slot_and_dump(
@@ -347,13 +441,19 @@ def create_slot_and_dump(
     if dump_dir.exists():
         raise RuntimeError(f"dump 目录已存在，请更换 --dump-dir 或先清理: {dump_dir}")
 
-    repl_conn = open_connection(with_replication_param(local_url))
+    # Reserve the empty directory atomically. A losing process never owns it.
+    dump_dir.mkdir(parents=True, exist_ok=False)
+    owned_dir = dump_dir.stat()
+    repl_conn = None
+    slot_created = False
     try:
+        repl_conn = open_connection(with_replication_param(local_url))
         with repl_conn.cursor() as cur:
             cur.execute(
                 f"CREATE_REPLICATION_SLOT {slot_name} LOGICAL pgoutput (SNAPSHOT 'export')"
             )
             slot_name_res, consistent_point, snapshot_name, plugin = cur.fetchone()
+            slot_created = True
         meta = {
             "created_at": datetime.now().isoformat(),
             "slot_name": slot_name_res,
@@ -382,10 +482,27 @@ def create_slot_and_dump(
         if verbose:
             cmd.append("--verbose")
         run_subprocess(cmd, label="并行 pg_dump", dsn=local_url)
+        meta["files"] = dump_manifest(dump_dir)
         write_meta(dump_dir, meta)
         return meta
+    except BaseException:
+        if repl_conn is not None:
+            repl_conn.close()
+        if slot_created:
+            try:
+                drop_slot_if_exists(local_url, slot_name)
+            except Exception as cleanup_exc:
+                LOGGER.warning("清理本次新建复制槽 %s 失败: %s", slot_name, cleanup_exc)
+        if (dump_dir.exists() and not dump_dir.is_symlink()
+                and os.path.samestat(owned_dir, dump_dir.stat())):
+            shutil.rmtree(dump_dir, ignore_errors=True)
+        raise
     finally:
-        repl_conn.close()
+        try:
+            if repl_conn is not None and not repl_conn.closed:
+                repl_conn.close()
+        except Exception:
+            pass
 
 
 def ensure_reuse_slot_exists(local_url: str, slot_name: str, consistent_point: str) -> None:
@@ -409,32 +526,85 @@ def ensure_reuse_slot_exists(local_url: str, slot_name: str, consistent_point: s
                 raise RuntimeError(f"逻辑复制槽 {slot_name!r} 当前为 active，不能复用 dump")
 
 
-def recreate_nas_database(nas_admin_url: str, dbname: str, source_settings: dict) -> None:
+def _create_database_with_provider(
+    cur, dbname: str, encoding: str, locale: str | None, provider: str
+) -> None:
+    create = sql.SQL("CREATE DATABASE {} WITH TEMPLATE = template0 ENCODING = %s").format(
+        sql.Identifier(dbname)
+    )
+    if provider == "default":
+        cur.execute(create, (encoding,))
+    elif provider == "libc":
+        cur.execute(
+            create + sql.SQL(" LOCALE_PROVIDER = libc LOCALE = %s"),
+            (encoding, locale),
+        )
+    else:
+        cur.execute(
+            create + sql.SQL(" LOCALE_PROVIDER = icu ICU_LOCALE = %s"),
+            (encoding, locale),
+        )
+
+
+def probe_create_database_provider(cur, source_settings: dict) -> str:
     locale = source_settings["datlocale"] or source_settings["datcollate"]
-    name = sql.Identifier(dbname)
     attempts = ["icu"] if source_settings["datlocprovider"] == "i" else ["libc", "icu"]
     attempts.append("default")
+    probe_name = f"alphahome_rebuild_probe_{secrets.token_hex(6)}"
+    for provider in attempts:
+        created = False
+        try:
+            _create_database_with_provider(
+                cur, probe_name, source_settings["encoding"], locale, provider
+            )
+            created = True
+            return provider
+        except psycopg2.Error as exc:
+            if provider == "default" or not is_locale_compat_error(exc):
+                raise
+            LOGGER.warning("不支持 %s locale，继续回退", provider)
+        finally:
+            if created:
+                cur.execute(
+                    sql.SQL("DROP DATABASE IF EXISTS {}").format(
+                        sql.Identifier(probe_name)
+                    )
+                )
+    raise RuntimeError("未能找到可行的数据库创建方案")
+
+
+def probe_nas_database_creation(nas_admin_url: str, source_settings: dict) -> str:
+    """Validate locale/encoding/fallback feasibility on a disposable probe DB before any destructive step."""
     with connection_scope(nas_admin_url) as conn, conn.cursor() as cur:
+        return probe_create_database_provider(cur, source_settings)
+
+
+def recreate_nas_database(
+    nas_admin_url: str,
+    dbname: str,
+    source_settings: dict,
+    *,
+    provider: str | None = None,
+) -> None:
+    locale = source_settings["datlocale"] or source_settings["datcollate"]
+    name = sql.Identifier(dbname)
+    with connection_scope(nas_admin_url) as conn, conn.cursor() as cur:
+        # Validate locale/provider feasibility on a disposable probe DB BEFORE
+        # terminating connections or dropping the existing target database.
+        selected = (
+            provider
+            if provider is not None
+            else probe_create_database_provider(cur, source_settings)
+        )
         cur.execute(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
             "WHERE datname = %s AND pid <> pg_backend_pid()", (dbname,),
         )
         cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(name))
-        create = sql.SQL("CREATE DATABASE {} WITH TEMPLATE = template0 ENCODING = %s").format(name)
-        for provider in attempts:
-            try:
-                if provider == "default":
-                    cur.execute(create, (source_settings["encoding"],))
-                else:
-                    clause = (sql.SQL(" LOCALE_PROVIDER = libc LOCALE = %s") if provider == "libc"
-                              else sql.SQL(" LOCALE_PROVIDER = icu ICU_LOCALE = %s"))
-                    cur.execute(create + clause, (source_settings["encoding"], locale))
-                LOGGER.info("已创建 NAS 数据库: %s (%s)", dbname, provider)
-                return
-            except psycopg2.Error as exc:
-                if provider == "default" or not is_locale_compat_error(exc):
-                    raise
-                LOGGER.warning("不支持 %s locale，继续回退", provider)
+        _create_database_with_provider(
+            cur, dbname, source_settings["encoding"], locale, selected
+        )
+        LOGGER.info("已创建 NAS 数据库: %s (%s)", dbname, selected)
 
 
 def terminate_nas_database_connections(nas_db_url: str) -> None:
@@ -463,6 +633,7 @@ def restore_dump(
         pg_restore_bin,
         "-j",
         str(restore_jobs),
+        "--exit-on-error",
         "--clean",
         "--if-exists",
         "--no-owner",
@@ -485,6 +656,8 @@ def run_logical_sync(
     proxy_port: int,
     refresh_materialized_views: bool,
     verbose: bool,
+    nas_url: str | None = None,
+    state_path: Path | None = None,
 ) -> None:
     script = PROJECT_ROOT / "scripts" / "database" / "alphadb_nas_logical_sync.py"
     bootstrap_cmd = [
@@ -512,8 +685,13 @@ def run_logical_sync(
         cmd.extend(["--slot-name", slot_name, "--subscription-name", subscription_name])
     if refresh_materialized_views:
         sync_cmd.append("--refresh-materialized-views")
-    run_subprocess(bootstrap_cmd, label="bootstrap 逻辑复制")
-    run_subprocess(sync_cmd, label="sync-now 追平增量")
+    env = None
+    if nas_url is not None:
+        if state_path is None:
+            raise ValueError("缺少构建状态路径")
+        env = {**os.environ, "NASPG_URL": nas_url, "ALPHAHOME_REBUILD_STATE": str(state_path)}
+    run_subprocess(bootstrap_cmd, label="bootstrap 逻辑复制", child_env=env)
+    run_subprocess(sync_cmd, label="sync-now 追平增量", child_env=env)
 
 
 def maybe_cleanup_dump(dump_dir: Path, cleanup: bool) -> None:
@@ -538,6 +716,201 @@ def maybe_cleanup_dump(dump_dir: Path, cleanup: bool) -> None:
     LOGGER.info("已删除 dump 目录: %s", resolved)
 
 
+@dataclass(frozen=True)
+class Binding:
+    oid: int
+    slot: str
+    enabled: bool
+
+
+def binding(cur, dbname, subscription, local_url, host, proxy_port):
+    """Validate the actual subscription, never infer ownership from a CLI slot name."""
+    cur.execute(
+        """SELECT s.oid, s.subname, s.subslotname, s.subenabled, s.subconninfo
+           FROM pg_subscription s JOIN pg_database d ON d.oid=s.subdbid
+           WHERE d.datname=%s""", (dbname,),
+    )
+    rows = cur.fetchall()
+    if not rows:
+        return None
+    if len(rows) != 1 or rows[0][1] != subscription or not rows[0][2]:
+        raise RuntimeError("订阅归属不明确，拒绝切换")
+    oid, _, slot, enabled, conninfo = rows[0]
+    publisher = parse_dsn(conninfo)
+    source = pg_options(local_url)
+    if (publisher.get("host") != host or publisher.get("dbname") != source["dbname"]
+            or publisher.get("port", "5432") != str(proxy_port or source["port"])
+            or publisher.get("hostaddr") or publisher.get("service")):
+        raise RuntimeError("旧订阅绑定的发布端与本次源库不一致")
+    cur.execute("SELECT 1 FROM pg_subscription WHERE subslotname=%s AND oid<>%s", (slot, oid))
+    if cur.fetchone():
+        raise RuntimeError("复制槽有其他订阅绑定，拒绝自动退役")
+    return Binding(oid, slot, enabled)
+
+
+def database_oid(cur, name):
+    cur.execute("SELECT oid FROM pg_database WHERE datname=%s", (name,))
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def terminate_connections(cur, name):
+    cur.execute(
+        "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
+        "WHERE datname=%s AND pid<>pg_backend_pid()", (name,),
+    )
+    if not all(row[0] for row in cur.fetchall()):
+        raise RuntimeError("目标库连接未能全部关闭，拒绝切换")
+
+
+def set_subscription(url, name, enabled):
+    with connection_scope(url) as conn:
+        fn = sync.enable_subscription if enabled else sync.disable_subscription
+        fn(conn, name, dry_run=False)
+
+
+def retire_database(cur, url, oid, subscription):
+    """Only drop a database if its OID still identifies the intended object."""
+    name = pg_options(url)["dbname"]
+    if not oid or database_oid(cur, name) != oid:
+        raise RuntimeError("临时库身份已变化，停止清理")
+    drop_subscription_if_exists(url, subscription)
+    terminate_connections(cur, name)
+    cur.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
+
+def rename_database(cur, source, destination):
+    cur.execute(sql.SQL("ALTER DATABASE {} RENAME TO {}").format(
+        sql.Identifier(source), sql.Identifier(destination)))
+
+
+def staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider, settings,
+                   pg_dump_bin, pg_restore_bin, dump_dir, reuse_meta):
+    dbname = pg_options(nas_url)["dbname"]
+    sub = args.subscription_name
+    def inspect(name):
+        return binding(cur, name, sub, local_url, publisher_host, args.proxy_port)
+
+    old_oid, old = database_oid(cur, dbname), inspect(dbname)
+    slot = args.slot_name
+    owned_slot = False
+    if args.reuse_dump:
+        if old and old.slot == slot:
+            raise RuntimeError("不能复用旧订阅仍绑定的槽")
+        cur.execute("SELECT 1 FROM pg_subscription WHERE subslotname=%s", (slot,))
+        if cur.fetchone():
+            raise RuntimeError("导出槽仍有订阅绑定")
+    else:
+        if slot_exists(local_url, slot):
+            if not old or old.slot != slot:
+                raise RuntimeError("指定复制槽未绑定当前订阅，无法确认归属")
+            slot = make_build_slot_name(slot)
+        elif old and old.slot == slot:
+            raise RuntimeError("旧订阅绑定的复制槽已丢失")
+        create_slot_and_dump(
+            local_url=local_url, dump_dir=dump_dir, slot_name=slot, dump_jobs=args.dump_jobs,
+            compress_level=args.compress_level, pg_dump_bin=pg_dump_bin, verbose=args.verbose,
+        )
+        owned_slot = True
+
+    stage = "alphahome_rebuild_stage_" + secrets.token_hex(8)
+    backup = "alphahome_rebuild_old_" + secrets.token_hex(8)
+    stage_url = replace_database_in_url(nas_url, stage)
+    stage_oid = None
+    switched = False
+    paused = False
+    try:
+        meta = reuse_meta or verify_dump_matches_slot(local_url, dump_dir, slot)
+        if reuse_meta:
+            ensure_reuse_slot_exists(local_url, slot, meta["consistent_point"])
+        if args.preserve_nas_extra_objects and old_oid:
+            # Copy the old database, then clean only objects in the archive.
+            # Never run pg_restore --clean against the live target.
+            if old and old.enabled:
+                set_subscription(nas_url, sub, False)
+                paused = True
+            terminate_connections(cur, dbname)
+            cur.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                sql.Identifier(stage), sql.Identifier(dbname)))
+        else:
+            _create_database_with_provider(cur, stage, settings["encoding"],
+                                           settings["datlocale"] or settings["datcollate"], provider)
+        stage_oid = database_oid(cur, stage)
+        if paused:
+            set_subscription(nas_url, sub, True)
+            paused = False
+        restore_dump(pg_restore_bin=pg_restore_bin, dump_dir=dump_dir, nas_db_url=stage_url,
+                     restore_jobs=args.restore_jobs, verbose=args.verbose)
+        ensure_reuse_slot_exists(local_url, slot, meta["consistent_point"])
+        state_file = sync.STATE_FILE
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="nas-build-", dir=state_file.parent) as tmp:
+            pending_state = Path(tmp) / "state.json"
+            if state_file.exists():
+                shutil.copyfile(state_file, pending_state)
+            run_logical_sync(
+                publisher_host=publisher_host, slot_name=slot, subscription_name=sub,
+                proxy_port=args.proxy_port, refresh_materialized_views=args.refresh_materialized_views,
+                verbose=args.verbose, nas_url=stage_url, state_path=pending_state,
+            )
+            if not pending_state.is_file():
+                raise RuntimeError("临时库缺失同步配置，拒绝切换")
+            state = json.loads(pending_state.read_text(encoding="utf-8"))
+            if state.get("slot_name") != slot or state.get("subscription_name") != sub:
+                raise RuntimeError("临时同步配置与构建槽不符")
+            candidate = inspect(stage)
+            if not candidate or candidate.slot != slot or candidate.enabled:
+                raise RuntimeError("临时库未完成同步或绑定了错误的槽")
+            if database_oid(cur, dbname) != old_oid or inspect(dbname) != old:
+                raise RuntimeError("原库或订阅已被其他进程更改")
+            if old and old.enabled:
+                set_subscription(nas_url, sub, False)
+                paused = True
+            if old_oid:
+                terminate_connections(cur, dbname)
+            terminate_connections(cur, stage)
+            # The two names change in one transaction. On rollback the original
+            # database and subscription retain their OIDs and slot binding.
+            with cur.connection:
+                if old_oid:
+                    rename_database(cur, dbname, backup)
+                rename_database(cur, stage, dbname)
+            switched = True
+            paused = False
+            os.replace(pending_state, state_file)
+            if old and old.enabled:
+                set_subscription(nas_url, sub, True)
+            live = inspect(dbname)
+            if (database_oid(cur, dbname) != stage_oid or not live
+                    or live.oid != candidate.oid or live.slot != slot
+                    or live.enabled != bool(old and old.enabled)):
+                raise RuntimeError("切换后核验失败，保留原库供恢复")
+
+        if old_oid:
+            prior = inspect(backup)
+            if old and (not prior or prior.oid != old.oid or prior.slot != old.slot):
+                raise RuntimeError("旧订阅绑定发生变化，保留旧库")
+            retire_database(cur, replace_database_in_url(nas_url, backup), old_oid, sub)
+        if old and old.slot != slot:
+            drop_slot_if_exists(local_url, old.slot, wait_seconds=5.0)
+    except BaseException:
+        # A disconnect at COMMIT can hide a successful rename. Never clean a
+        # potentially promoted slot, or delete a database identified by name alone.
+        if switched or (stage_oid and database_oid(cur, dbname) == stage_oid):
+            LOGGER.error("切换后异常，检查新库、旧库 %s 及复制槽，禁止盲目重试", backup)
+            raise
+        if paused and database_oid(cur, dbname) == old_oid:
+            set_subscription(nas_url, sub, True)
+        if stage_oid:
+            retire_database(cur, stage_url, stage_oid, sub)
+        if owned_slot:
+            drop_slot_if_exists(local_url, slot, wait_seconds=5)
+        raise
+    maybe_cleanup_dump(dump_dir, args.cleanup_dump)
+    LOGGER.info("并行基线重建完成，当前复制槽 %s", slot)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="AlphaDB -> NAS 并行基线重建")
     parser.add_argument("--publisher-host", default="", help="显式指定 NAS 回连本机时使用的主机/IP")
@@ -558,7 +931,7 @@ def main() -> int:
     parser.add_argument(
         "--preserve-nas-extra-objects",
         action="store_true",
-        help="不删除 NAS 数据库，仅 clean/restore dump 中对象，以保留 NAS-only schema/table",
+        help="用原库副本构建临时库，保留 NAS 独有对象。复制时需短暂停止连接",
     )
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
@@ -588,62 +961,22 @@ def main() -> int:
     dump_dir = Path(args.dump_dir)
     pg_dump_bin = find_pg_binary("pg_dump")
     pg_restore_bin = find_pg_binary("pg_restore")
+    reuse_meta = None
     if args.reuse_dump:
-        meta = read_meta(dump_dir)
-        if ("local_url" in meta or meta.get("source_id") != source_id(local_url)
-                or meta.get("slot_name") != args.slot_name or not (dump_dir / "toc.dat").is_file()):
-            raise ValueError("旧版或不匹配的 dump，不允许复用")
-        ensure_reuse_slot_exists(local_url, args.slot_name, meta["consistent_point"])
+        reuse_meta = verify_dump_matches_slot(local_url, dump_dir, args.slot_name)
     elif dump_dir.exists():
         raise RuntimeError("dump 目录已存在，请更换 --dump-dir")
     if cluster_id(local_url) == cluster_id(nas_admin_url):
         raise ValueError("源和目标集群相同，拒绝重建")
-    settings = None if args.preserve_nas_extra_objects else get_database_settings(local_url)
-    drop_subscription_if_exists(nas_url, args.subscription_name)
-    if args.reuse_dump:
-        LOGGER.info("复用已有 dump 目录: %s", dump_dir)
-    else:
-        ensure_slot_absent(local_url, args.slot_name)
-        meta = create_slot_and_dump(
-            local_url=local_url,
-            dump_dir=dump_dir,
-            slot_name=args.slot_name,
-            dump_jobs=args.dump_jobs,
-            compress_level=args.compress_level,
-            pg_dump_bin=pg_dump_bin,
-            verbose=args.verbose,
-        )
-        LOGGER.info(
-            "并行 dump 完成，slot=%s consistent_point=%s snapshot=%s",
-            meta["slot_name"],
-            meta["consistent_point"],
-            meta["snapshot_name"],
-        )
-
-    if args.preserve_nas_extra_objects:
-        terminate_nas_database_connections(nas_url)
-        LOGGER.info("保留 NAS 数据库及 dump 外对象，仅覆盖本机 dump 中的对象")
-    else:
-        recreate_nas_database(nas_admin_url, dbname, settings)
-
-    restore_dump(
-        pg_restore_bin=pg_restore_bin,
-        dump_dir=dump_dir,
-        nas_db_url=nas_url,
-        restore_jobs=args.restore_jobs,
-        verbose=args.verbose,
-    )
-    run_logical_sync(
-        publisher_host=publisher_host,
-        slot_name=args.slot_name,
-        subscription_name=args.subscription_name,
-        proxy_port=args.proxy_port,
-        refresh_materialized_views=args.refresh_materialized_views,
-        verbose=args.verbose,
-    )
-    maybe_cleanup_dump(dump_dir, args.cleanup_dump)
-    LOGGER.info("并行基线重建完成")
-    return 0
+    with connection_scope(nas_admin_url) as admin, admin.cursor() as cur:
+        cur.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                    ("alphahome:nas-rebuild:" + dbname,))
+        if not cur.fetchone()[0]:
+            raise RuntimeError("该目标库已有重建任务")
+        settings = get_database_settings(local_url)
+        provider = probe_nas_database_creation(nas_admin_url, settings)
+        return staged_rebuild(args, cur, local_url, nas_url, publisher_host, provider,
+                              settings, pg_dump_bin, pg_restore_bin, dump_dir, reuse_meta)
 
 
 if __name__ == "__main__":

@@ -83,6 +83,13 @@ CHECKS = {
     "credit_constraint": """SELECT EXISTS (SELECT 1 FROM pg_constraint
         WHERE conrelid='wind.p0_observation'::regclass
         AND conname='p0_source_time' AND contype='c' AND convalidated)""",
+    "pit_forecast_proxy_column": """SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='pit' AND table_name='pit_income_quarterly'
+          AND column_name='forecast_proxy_fields')""",
+    "issuer_attempt_outcome_columns": """SELECT count(*) = 3 FROM information_schema.columns
+        WHERE table_schema='issuer' AND table_name='valuation_attempt'
+          AND column_name IN ('outcome', 'observed_as_of', 'completed_at')""",
 }
 
 

@@ -212,6 +212,12 @@ class TinySoftTask(FetcherTask, abc.ABC):
         finally:
             await self._close_api_resource()
 
+    async def resume_failed_stream_batches(self, stop_event=None):
+        try:
+            return await super().resume_failed_stream_batches(stop_event=stop_event)
+        finally:
+            await self._close_api_resource()
+
     def _record_skipped_symbol(self, ts_code: str, error: Exception) -> None:
         self._failed_symbols.append(
             {

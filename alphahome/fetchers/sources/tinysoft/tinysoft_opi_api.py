@@ -16,6 +16,7 @@ import base64
 import inspect
 import json
 import logging
+import ssl
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import quote
@@ -23,7 +24,13 @@ from urllib.parse import quote
 import aiohttp
 import pandas as pd
 
-from .tinysoft_api import TinySoftAPI, TinySoftAPIError, TinySoftAuthError, TinySoftRateLimitError
+from .tinysoft_api import (
+    TinySoftAPI,
+    TinySoftAPIError,
+    TinySoftAuthError,
+    TinySoftRateLimitError,
+    TinySoftTransientError,
+)
 
 
 TransportResponse = Any
@@ -301,8 +308,12 @@ class TinySoftOPIAPI:
                         status = int(resp.status)
                         response_headers = dict(resp.headers)
                         body = await resp.read()
-                except asyncio.TimeoutError as exc:
-                    raise TinySoftAPIError(f"Tinysoft OPI request timeout: timeout_ms={timeout}") from exc
+                except (asyncio.TimeoutError, TimeoutError) as exc:
+                    raise TinySoftTransientError(f"Tinysoft OPI request timeout: timeout_ms={timeout}") from exc
+                except (ssl.SSLError, aiohttp.ClientSSLError) as exc:
+                    raise TinySoftAPIError(f"Tinysoft OPI TLS/SSL error ({type(exc).__name__})") from None
+                except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, ConnectionError) as exc:
+                    raise TinySoftTransientError(f"Tinysoft OPI connection failed ({type(exc).__name__})") from exc
                 except aiohttp.ClientError as exc:
                     raise TinySoftAPIError(f"Tinysoft OPI request failed ({type(exc).__name__})") from None
 
@@ -314,6 +325,10 @@ class TinySoftOPIAPI:
                 headers=response_headers,
             ):
                 continue
+            if status in (401, 403):
+                raise TinySoftAuthError(f"Tinysoft OPI HTTP {status}")
+            if status == 408 or 500 <= status < 600:
+                raise TinySoftTransientError(f"Tinysoft OPI HTTP {status}", status=status)
             if status < 200 or status >= 300:
                 raise TinySoftAPIError(f"Tinysoft OPI HTTP {status}")
             self._maybe_raise_payload_error(decoded)

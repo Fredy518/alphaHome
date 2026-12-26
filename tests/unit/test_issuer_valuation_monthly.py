@@ -3,6 +3,11 @@
 from datetime import date
 from unittest.mock import AsyncMock, Mock
 import pytest
+import requests
+from alphahome.common.collection_retry import (
+    NonRetryableCollectionError,
+    is_transient_collection_error,
+)
 from alphahome.common.constants import UpdateTypes
 from alphahome.fetchers.sources import issuer_valuation as src
 from alphahome.fetchers.tasks.macro import issuer_valuation_monthly as task
@@ -102,13 +107,66 @@ def updater(monkeypatch):
 async def test_closed_and_idempotent(updater):
     assert not await updater.get_batch_list(update_type=UpdateTypes.FULL)
     assert not await updater.get_batch_list(update_type=UpdateTypes.MANUAL)
-    updater.db.fetch.return_value = [dict(series_id=s) for s in src.SOURCES]
+    # All 4 series committed
+    updater.db.fetch.return_value = [
+        dict(series_id=s, committed=True, claimed=True, attempt_outcome="committed", observed_as_of=END)
+        for s in src.SOURCES
+    ]
     assert not await updater.get_batch_list()
-    updater.db.fetch.return_value = updater.db.fetch.return_value[1:]
+    assert not updater._plan_review_issues
+    assert "已入库" in updater._smart_skip_reason
+
+    # 3 committed, SXXP pending
+    updater.db.fetch.return_value = [
+        dict(series_id=s, committed=True, claimed=True, attempt_outcome="committed", observed_as_of=END)
+        for s in list(src.SOURCES)[1:]
+    ]
     (job,) = await updater.get_batch_list()
     assert job == dict(series_id="SXXP", month_end=END)
-    updater.db.fetch_one.return_value = None
+    assert updater._plan_states["SXXP"] == "pending"
+
+    # 3 vendor_no_new_data + 1 committed -> clean expected_no_data (no review issues)
+    updater.db.fetch.return_value = [
+        dict(
+            series_id=s,
+            committed=(s == "SXXP"),
+            claimed=True,
+            attempt_outcome="committed" if s == "SXXP" else "vendor_no_new_data",
+            observed_as_of=END if s == "SXXP" else date(2026, 10, 30),
+        )
+        for s in src.SOURCES
+    ]
+    assert not await updater.get_batch_list()
+    assert not updater._plan_review_issues
+    assert updater._smart_skip_reason
+
+    # Claimed but uncommitted without vendor_no_new_data -> needs review, never expected_no_data
+    updater.db.fetch.return_value = [
+        dict(
+            series_id=s,
+            committed=(s == "SXXP"),
+            claimed=True,
+            attempt_outcome="committed" if s == "SXXP" else None,
+            observed_as_of=None,
+        )
+        for s in src.SOURCES
+    ]
+    assert not await updater.get_batch_list()
+    assert len(updater._plan_review_issues) == 3
+    assert updater._smart_skip_reason is None
+    assert updater._plan_states["892400"] == "claimed_unfinished"
+
+    # 1) 已提交: CLAIM -> None, COMMITTED -> row -> empty DF, no download
+    updater.db.fetch_one.side_effect = [None, dict(series_id="SXXP")]
     assert (await updater.fetch_batch(job)).empty
+    assert updater._batch_outcomes["SXXP"] == "already_committed"
+    task.download.assert_not_called()
+    # 2) 占位未完成: CLAIM -> None, COMMITTED -> None -> non-retryable error, no download
+    updater.db.fetch_one.side_effect = [None, None]
+    with pytest.raises(NonRetryableCollectionError, match="未完成占位") as exc_info:
+        await updater.fetch_batch(job)
+    assert not is_transient_collection_error(exc_info.value)
+    assert updater._batch_outcomes["SXXP"] == "claimed_unfinished"
     task.download.assert_not_called()
     with pytest.raises(ValueError):
         await updater.fetch_batch(dict(job, month_end=date(2026, 10, 31)))
@@ -122,5 +180,94 @@ async def test_unpublished_month_is_not_carried_forward(updater, monkeypatch):
     updater.db.fetch_one.return_value = True
     job = dict(series_id="892400", month_end=END)
     assert (await updater.fetch_batch(job)).empty
+    assert updater._batch_outcomes["892400"] == "vendor_no_new_data"
+    updater.db.execute.assert_awaited_once_with(
+        task.MARK_ATTEMPT_OUTCOME, "892400", END, "vendor_no_new_data", date(2026, 10, 30)
+    )
     frame = await updater.fetch_batch(job)
     assert len(frame) == 1 and frame.iloc[0]["pe_fwd"] == 14.8
+    assert updater._batch_outcomes["892400"] == "fetched"
+
+
+@pytest.mark.asyncio
+async def test_stoxx_saved_msci_timeout_does_not_promote_to_success(updater, monkeypatch):
+    from scripts.production.data_updaters.tushare import (
+        data_collection_smart_update_production as production,
+    )
+
+    stoxx_row = src.normalize(
+        "SXXP",
+        dict(
+            name="STOXX Europe 600",
+            url=src.SOURCES["SXXP"][1],
+            as_of="2026-11-30",
+            pe=19.1,
+            pe_fwd=15.3,
+            pe_ex_negative=17.9,
+            pe_fwd_ex_negative=15.3,
+            pb=2.4,
+            dividend_pct=2.9,
+            sha256="b" * 64,
+            observed_at="2026-12-05T08:00:00+00:00",
+        ),
+    )
+    dl = Mock(side_effect=[stoxx_row, requests.exceptions.Timeout("msci timeout")])
+    monkeypatch.setattr(task, "download", dl)
+    saved_series = []
+    claimed = set()
+    committed = set()
+
+    async def fake_fetch(sql, *args):
+        return []
+
+    async def fake_fetch_one(sql, *args):
+        if sql == task.CLAIM:
+            series = args[0]
+            if series in claimed or series in committed:
+                return None
+            claimed.add(series)
+            return {"series_id": series}
+        if sql == task.COMMITTED:
+            series = args[0]
+            return {"series_id": series} if series in committed else None
+        return None
+
+    async def fake_save(data, stop_event=None, **kwargs):
+        saved_series.extend(data["series_id"].tolist())
+        committed.update(data["series_id"].tolist())
+        return len(data)
+
+    updater.db.fetch.side_effect = fake_fetch
+    updater.db.fetch_one.side_effect = fake_fetch_one
+    monkeypatch.setattr(updater, "_save_to_database", fake_save)
+    monkeypatch.setattr(
+        updater,
+        "get_batch_list",
+        AsyncMock(return_value=[dict(series_id="SXXP", month_end=END), dict(series_id="892400", month_end=END)]),
+    )
+
+    monkeypatch.setattr(
+        production.UnifiedTaskFactory,
+        "create_task_instance",
+        AsyncMock(return_value=updater),
+    )
+    runner = production.DataCollectionProductionUpdater(
+        max_workers=1, max_retries=2, retry_delay=0, receipt_dir=None,
+    )
+    try:
+        outcome = await runner.execute_task_with_retry(updater.name)
+    finally:
+        runner.executor.shutdown(wait=True)
+
+    assert outcome["status"] == "partial_success"
+    assert outcome["attempts"] == 1
+    assert outcome["result"]["rows"] == 1
+    assert outcome["result"]["saved_batches"] == 1
+    assert outcome["result"]["failed_batches"] == 1
+    assert saved_series == ["SXXP"]
+    assert dl.call_count == 2  # STOXX once, MSCI once (no duplicate request)
+
+    # Second run hitting existing unfinished MSCI claim must fail, never promote to success
+    with pytest.raises(NonRetryableCollectionError, match="未完成占位"):
+        await updater.fetch_batch(dict(series_id="892400", month_end=END))
+    assert dl.call_count == 2

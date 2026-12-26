@@ -135,3 +135,54 @@ def test_period_windows_and_share_units():
     income = StockIncomeQuarterlyMV().get_create_sql()
     assert "NULLIF(source.net_profit_min, 'NaN')" in income
     assert "prior + abs(prior)" in income
+
+
+def test_batch_indicator_error_logs_period_and_continues_same_stock(caplog):
+    import logging
+
+    calculator = FinancialIndicatorsCalculator(Mock())
+    calculator.logger = logging.getLogger("test_idx_fix")
+    saved = []
+    calculator._save_indicators_batch = lambda rows: saved.extend(rows)
+
+    def fake_calc(ts_code, as_of_dt, row, context):
+        if row["end_date"] == date(2025, 6, 30):
+            raise ValueError("bad single period")
+        return {"ts_code": ts_code, "end_date": row["end_date"], "roe_excl_ttm": 12.0}
+
+    calculator._calculate_validated_event_record = fake_calc
+    df = pd.DataFrame(
+        [
+            dict(
+                ts_code="000001.SZ",
+                end_date=date(2025, 6, 30),
+                ann_date=date(2025, 8, 1),
+                balance_ann_date=date(2025, 8, 1),
+                data_source="report",
+                tot_assets=200.0,
+                tot_equity=100.0,
+            ),
+            dict(
+                ts_code="000001.SZ",
+                end_date=date(2025, 3, 31),
+                ann_date=date(2025, 4, 25),
+                balance_ann_date=date(2025, 4, 25),
+                data_source="report",
+                tot_assets=180.0,
+                tot_equity=90.0,
+            ),
+        ]
+    )
+    from alphahome.pit.disclosure import FINANCIAL_PIT_CONTRACT, PUBLIC_AVAILABILITY_BASIS
+
+    calculator._get_pit_data_for_calculation = lambda *args, **kwargs: df
+    df["pit_contract_version"] = FINANCIAL_PIT_CONTRACT
+    df["availability_basis"] = PUBLIC_AVAILABILITY_BASIS
+    with caplog.at_level(logging.ERROR, logger="test_idx_fix"):
+        result = calculator._calculate_batch_indicators("2025-08-01", ["000001.SZ"], ["report"])
+
+    assert result == {"success": 1, "failed": 1, "skipped": 0}
+    assert len(saved) == 1 and saved[0]["end_date"] == date(2025, 3, 31)
+    assert "000001.SZ" in caplog.text
+    assert "2025-06-30" in caplog.text
+    assert "bad single period" in caplog.text

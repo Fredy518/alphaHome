@@ -34,6 +34,23 @@ def task_receipt(result: Mapping[str, Any]) -> dict[str, Any]:
             record[key] = value
     if result.get("status") in {"expected_no_data", "expected_skip"}:
         record["reason"] = safe_reason(payload.get("reason"))
+    issues = payload.get("pending_review_issues")
+    review_count = payload.get("pending_review_count")
+    if isinstance(review_count, int) and not isinstance(review_count, bool) and review_count >= 0:
+        if review_count > 0 or result.get("status") == "needs_review":
+            record["pending_review_count"] = review_count
+            record["reason"] = safe_reason(
+                payload.get("error") or ("; ".join(str(x) for x in issues) if isinstance(issues, list) else None)
+            )
+    elif result.get("status") == "needs_review" or (isinstance(issues, list) and issues):
+        if isinstance(issues, list):
+            record["pending_review_count"] = len(issues)
+        record["reason"] = safe_reason(
+            payload.get("error") or ("; ".join(str(x) for x in issues) if isinstance(issues, list) else None)
+        )
+    commit_state = payload.get("commit_state")
+    if commit_state in {"committed", "not_committed", "ambiguous"}:
+        record["commit_state"] = commit_state
     if result.get("error") or payload.get("error"):
         record["error_present"] = True
     if record["task_name"] in {"akshare_fund_fee_em", "akshare_fund_overview_em"}:

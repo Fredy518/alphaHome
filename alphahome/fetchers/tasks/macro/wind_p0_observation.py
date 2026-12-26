@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from alphahome.common.collection_retry import NonRetryableCollectionError
 from alphahome.common.constants import UpdateTypes
 from alphahome.common.task_system.task_decorator import task_register
 from alphahome.fetchers.sources.wind import wind_excel
@@ -112,6 +113,9 @@ class WindP0Observation(DailyWindowTask):
 
     async def _determine_date_range(self):
         self._smart_skip_reason = None
+        self._plan_review_issues = []
+        self._plan_review_items = []
+        self._plan_states = {}
         end = last_month(now_sh())
         return {
             "start_date": end.replace(day=1).strftime("%Y%m%d"),
@@ -119,6 +123,9 @@ class WindP0Observation(DailyWindowTask):
         }
 
     async def get_batch_list(self, **kwargs):
+        self._plan_review_issues = []
+        self._plan_review_items = []
+        self._plan_states = {}
         if kwargs.get("update_type", self.update_type) != UpdateTypes.SMART:
             self._smart_skip_reason = "仅允许智能增量，禁用全量和历史回补"
             return []
@@ -134,11 +141,13 @@ class WindP0Observation(DailyWindowTask):
         for group, budget in BUDGET.items():
             stamp = dates[group]
             if stamp is None:
+                self._plan_states[group] = "waiting_upstream"
                 skipped.append(f"{group} 等待日历或收盘价")
                 continue
             check_definition(definitions, group, stamp)
             state = await self.db.fetch_one(STATE, group, end, stamp)
             if state["n"] == budget:
+                self._plan_states[group] = "committed"
                 skipped.append(f"{group} 已入库")
                 continue
             key = CACHE / f"{group}_{stamp}"
@@ -153,8 +162,14 @@ class WindP0Observation(DailyWindowTask):
             ):
                 issue = f"{group} {stamp} 不完整或已有请求记录，停止重取，请核查"
                 self.logger.warning(issue)
+                self._plan_states[group] = "claimed_unfinished"
+                self._plan_review_issues.append(issue)
+                self._plan_review_items.append(
+                    {"task": self.name, "key": f"{group}:{stamp.isoformat()}", "message": issue}
+                )
                 skipped.append(issue)
                 continue
+            self._plan_states[group] = "cached_recovery" if cached else "pending"
             batches.append(
                 dict(profile=group, month_end=end, obs_date=stamp, cached=cached)
             )
@@ -180,10 +195,21 @@ class WindP0Observation(DailyWindowTask):
             budget = BUDGET[group]
             # Independently committed before the Excel call. No deletion on failure.
             if not await self.db.fetch_one(CLAIM, group, end, stamp, budget):
-                raise RuntimeError(f"{group} 已有数据或请求，不重复调用")
-        data = await asyncio.to_thread(
-            wind_excel.snapshot, group, stamp, cache_dir=CACHE, max_values=budget
-        )
+                raise NonRetryableCollectionError(f"{group} 已有数据或请求，不重复调用")
+            try:
+                data = await asyncio.to_thread(
+                    wind_excel.snapshot, group, stamp, cache_dir=CACHE, max_values=budget
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise NonRetryableCollectionError(
+                    f"{group} {stamp} 已消耗配额占位后取数失败 ({type(exc).__name__}): {exc}"
+                ) from exc
+        else:
+            data = await asyncio.to_thread(
+                wind_excel.snapshot, group, stamp, cache_dir=CACHE, max_values=budget
+            )
         if (
             len(data) != BUDGET[group]
             or set(data["group"]) != {group}

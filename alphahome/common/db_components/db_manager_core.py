@@ -10,6 +10,7 @@ import psycopg2
 import pandas as pd
 
 from ..logging_utils import get_logger
+from ..stream_commit import write_transaction
 from .table_name_resolver import TableNameResolver
 
 
@@ -122,27 +123,9 @@ class DBManagerCore:
         if self.pool is None:
             await self.connect()
 
-        # 从连接池获取一个连接
-        conn = await self.pool.acquire()
-        # 开始一个事务
-        tr = conn.transaction()
-        await tr.start()
-        self.logger.debug("数据库事务已开始。")
-        try:
-            # 将连接对象传递给 with 块
-            yield conn
-            # 如果没有异常，提交事务
-            await tr.commit()
-            self.logger.debug("数据库事务已成功提交。")
-        except Exception as e:
-            # 如果发生任何异常，回滚事务
-            self.logger.error(f"数据库事务发生错误，正在回滚: {e}", exc_info=True)
-            await tr.rollback()
-            # 重新抛出异常，以便上层代码可以捕获它
-            raise
-        finally:
-            # 确保连接被释放回连接池
-            await self.pool.release(conn)
+        async with self.pool.acquire() as conn:
+            async with write_transaction(self, conn):
+                yield conn
 
     def _parse_connection_string(self):
         """解析连接字符串为psycopg2连接参数（仅同步模式）

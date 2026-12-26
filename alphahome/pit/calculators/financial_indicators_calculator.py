@@ -321,7 +321,10 @@ class FinancialIndicatorsCalculator:
 
                     except Exception as e:
                         failed_records += 1
-                        self.logger.error(f"计算股票 {ts_code} 行 {idx} 失败: {e}")
+                        self.logger.error(
+                            f"计算股票 {ts_code} 报告期 {row.get('end_date')} "
+                            f"(公告日 {row.get('ann_date')}) 失败: {e}"
+                        )
                         continue
 
             except Exception as e:

@@ -14,6 +14,7 @@ Tinysoft pyTSL API 封装层
 import asyncio
 import logging
 import re
+import ssl
 import time
 from datetime import datetime
 from functools import partial
@@ -33,7 +34,15 @@ class TinySoftAPIError(Exception):
     """Tinysoft API 调用错误。"""
 
 
-class TinySoftRateLimitError(TinySoftAPIError, TransientCollectionError):
+class TinySoftTransientError(TinySoftAPIError, TransientCollectionError):
+    """Tinysoft API 可重试瞬态错误（超时、断连、HTTP 408/5xx）。"""
+
+    def __init__(self, message: str, *, status: Optional[int] = None):
+        super().__init__(message)
+        self.status = status
+
+
+class TinySoftRateLimitError(TinySoftTransientError):
     """Tinysoft API 限流错误。"""
 
 
@@ -331,6 +340,11 @@ class TinySoftAPI:
                 raise TinySoftAuthError("Tinysoft 登录失败")
             except TinySoftAuthError:
                 raise
+            except ssl.SSLError as e:
+                raise TinySoftAPIError(f"Tinysoft 登录证书/TLS错误 ({type(e).__name__})") from None
+            except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError) as e:
+                await self._discard_client(client)
+                raise TinySoftTransientError(f"Tinysoft 登录连接异常 ({type(e).__name__})") from e
             except Exception as e:
                 raise TinySoftAuthError(f"Tinysoft 登录异常 ({type(e).__name__})") from None
 
@@ -542,7 +556,13 @@ class TinySoftAPI:
                     op_name,
                     timeout,
                 )
-            raise TinySoftAPIError(f"{op_name} 超时: timeout_ms={timeout}") from e
+            raise TinySoftTransientError(f"{op_name} 超时: timeout_ms={timeout}") from e
+        except ssl.SSLError as e:
+            raise TinySoftAPIError(f"{op_name} 证书/TLS错误 ({type(e).__name__})") from None
+        except (ConnectionError, TimeoutError, OSError) as e:
+            if client is not None:
+                await self._discard_client(client)
+            raise TinySoftTransientError(f"{op_name} 连接异常 ({type(e).__name__})") from e
 
     async def exec(
         self,

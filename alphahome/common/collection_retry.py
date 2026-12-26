@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 
 import aiohttp
 import requests
@@ -12,8 +13,15 @@ class TransientCollectionError(RuntimeError):
     """A provider or pre-write batch operation can be attempted again."""
 
 
+class NonRetryableCollectionError(RuntimeError):
+    """A permanent failure or consumed claim/quota that must never be retried."""
+
+
 def is_transient_collection_error(error: BaseException) -> bool:
-    if isinstance(error, (aiohttp.ClientSSLError, requests.exceptions.SSLError)):
+    tls_errors = (ssl.SSLError, aiohttp.ClientSSLError, requests.exceptions.SSLError)
+    if isinstance(error, (NonRetryableCollectionError, *tls_errors)):
+        return False
+    if isinstance(getattr(error, "__cause__", None), tls_errors):
         return False
     status = getattr(error, "status", None)
     response = getattr(error, "response", None)

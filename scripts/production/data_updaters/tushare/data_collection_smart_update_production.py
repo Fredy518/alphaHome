@@ -269,6 +269,7 @@ class DataCollectionProductionUpdater:
         result = {}
         permanent_gaps = 0
         pending_batches = 0
+        review_items_by_id: Dict[tuple[str, str], Dict[str, str]] = {}
         for attempt in range(1, self.max_retries + 2):
             if self.stop_event and self.stop_event.is_set():
                 result = {**result, "status": "cancelled"}
@@ -279,6 +280,7 @@ class DataCollectionProductionUpdater:
                 break
             logger.info("[%s] 开始执行 (%s/%s)", task_name, attempt, self.max_retries + 1)
             resuming = resume is not None
+            escaped = False
             try:
                 if resuming:
                     outcome = await resume(stop_event=self.stop_event)
@@ -297,30 +299,100 @@ class DataCollectionProductionUpdater:
                     "status": "error", "error": "Invalid task result"
                 }
             except asyncio.CancelledError:
-                result = {**result, "status": "cancelled"}
+                escaped = True
+                progress = getattr(task, "_stream_committed_progress", None) if task is not None else None
+                if isinstance(progress, dict):
+                    for key in committed:
+                        committed[key] += int(progress.get(key, 0) or 0)
+                result = {**result, **committed, "status": "cancelled"}
                 break
             except Exception as error:
+                escaped = True
                 logger.warning("[%s] 尝试失败 (%s)", task_name, type(error).__name__)
+                progress = getattr(task, "_stream_committed_progress", None) if task is not None else None
+                if isinstance(progress, dict):
+                    for key in committed:
+                        committed[key] += int(progress.get(key, 0) or 0)
+                has_commits = bool(committed["rows"] or committed["saved_batches"])
                 result = {
                     "status": "error", "error": type(error).__name__,
-                    "retryable": not resuming and is_transient_collection_error(error),
+                    "retryable": (
+                        not resuming
+                        and not has_commits
+                        and is_transient_collection_error(error)
+                    ),
                 }
+                if has_commits:
+                    result.update(committed)
             if resuming and "failed_batches" not in result:
                 # A save or finalization error can have an ambiguous commit outcome.
                 result["failed_batches"] = pending_batches
 
+            raw_items = result.get("pending_review_items")
+            if isinstance(raw_items, list) and raw_items:
+                for item in raw_items:
+                    if isinstance(item, dict):
+                        item_task = str(item.get("task") or task_name)
+                        item_key = str(item.get("key") or item.get("message") or "")
+                        if item_key:
+                            review_items_by_id[(item_task, item_key)] = {
+                                "task": item_task,
+                                "key": item_key,
+                                "message": str(item.get("message") or item_key),
+                            }
+            else:
+                raw_issues = result.get("pending_review_issues")
+                if isinstance(raw_issues, list):
+                    for msg in raw_issues:
+                        msg_text = str(msg)
+                        if msg_text:
+                            review_items_by_id[(task_name, msg_text)] = {
+                                "task": task_name,
+                                "key": msg_text,
+                                "message": msg_text,
+                            }
+
+            if "runtime_failed_batches" in result:
+                attempt_runtime_failed = int(result.get("runtime_failed_batches", 0) or 0)
+            else:
+                attempt_review = int(
+                    result.get("pending_review_count", 0)
+                    or len(result.get("pending_review_items") or result.get("pending_review_issues") or ())
+                )
+                attempt_runtime_failed = max(
+                    0, int(result.get("failed_batches", 0) or 0) - attempt_review
+                )
+
             pending_batches = int(result.get("retryable_failed_batches", 0) or 0)
-            if resuming or pending_batches:
-                permanent_gaps += int(result.get("failed_batches", 0) or 0) - pending_batches
-                for key in committed:
-                    committed[key] += int(result.get(key, 0) or 0)
+            dedup_review_count = len(review_items_by_id)
+            if resuming or pending_batches or dedup_review_count:
+                permanent_gaps += max(0, attempt_runtime_failed - pending_batches)
+                if not escaped:
+                    for key in committed:
+                        committed[key] += int(result.get(key, 0) or 0)
                 result = {**result, **committed}
                 if (resuming and result.get("status") == "no_data"
-                        and not result.get("failed_batches") and result.get("validation") is True):
+                        and not (permanent_gaps + pending_batches + dedup_review_count)
+                        and result.get("validation") is True):
                     result["status"] = "success" if committed["rows"] else "no_data"
-                result["failed_batches"] = permanent_gaps + pending_batches
+                result["runtime_failed_batches"] = permanent_gaps + pending_batches
+                result["failed_batches"] = permanent_gaps + pending_batches + dedup_review_count
+                if dedup_review_count:
+                    result["pending_review_items"] = list(review_items_by_id.values())
+                    result["pending_review_issues"] = [
+                        item["message"] for item in review_items_by_id.values()
+                    ]
+                    result["pending_review_count"] = dedup_review_count
+                    result["error"] = result.get("error") or "; ".join(
+                        result["pending_review_issues"]
+                    )
                 if result["failed_batches"] and result.get("status") != "cancelled":
-                    result["status"] = "partial_success" if committed["rows"] else "error"
+                    if committed["rows"]:
+                        result["status"] = "partial_success"
+                    elif permanent_gaps == 0 and pending_batches == 0 and dedup_review_count > 0:
+                        result["status"] = "needs_review"
+                    else:
+                        result["status"] = "error"
 
             resume = (
                 getattr(task, "resume_failed_stream_batches", None)
@@ -656,7 +728,7 @@ class DataCollectionProductionUpdater:
                 # 更新全局统计
                 if status in ['success', 'expected_no_data']:
                     self.stats['successful_tasks'] += 1
-                elif status in ['failed', 'error', 'partial_success', 'completed_with_warnings']:
+                elif status in ['failed', 'error', 'partial_success', 'completed_with_warnings', 'needs_review']:
                     self.stats['failed_tasks'] += 1
                 elif status in ['skipped', 'expected_skip', 'skipped_dry_run']:
                     self.stats['skipped_tasks'] += 1
@@ -684,7 +756,7 @@ class DataCollectionProductionUpdater:
 
                     if status in ['success', 'expected_no_data']:
                         ds_stats['success'] += 1
-                    elif status in ['failed', 'error', 'partial_success', 'completed_with_warnings']:
+                    elif status in ['failed', 'error', 'partial_success', 'completed_with_warnings', 'needs_review']:
                         ds_stats['failed'] += 1
                     elif status in ['skipped', 'expected_skip', 'skipped_dry_run']:
                         ds_stats['skipped'] += 1

@@ -52,6 +52,9 @@ class PITIncomeQuarterlyManager(PITTableManager):
         'report_source_value_conflict': 'boolean',
         'report_source_selection_basis': 'varchar(64)',
     }
+    FORECAST_PROXY_COLUMNS = {
+        'forecast_proxy_fields': 'varchar(32)',
+    }
     REPORT_SOURCE_SELECTION_BASIS = 'public_event_update_hash_v2'
 
     def __init__(self):
@@ -77,7 +80,7 @@ class PITIncomeQuarterlyManager(PITTableManager):
         """Create/migrate the table, including fields needed downstream."""
         super()._ensure_table_exists()
         self._ensure_income_annual_actual_columns()
-        self._require_columns({'forecast_proxy_fields': 'varchar(32)'})
+        self._require_columns(self.FORECAST_PROXY_COLUMNS)
 
     def full_backfill(self,
                      start_date: str = None,

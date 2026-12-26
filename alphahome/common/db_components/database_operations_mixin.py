@@ -16,6 +16,7 @@ import asyncpg
 import pandas as pd
 
 from ..data_cleaning import normalize_database_string
+from ..stream_commit import write_transaction
 import psycopg2.extras
 
 
@@ -642,7 +643,7 @@ class DatabaseOperationsMixin:
             return copy_result if isinstance(copy_result, int) else fallback_count
 
         async with self.pool.acquire() as conn: # type: ignore
-            async with conn.transaction():
+            async with write_transaction(self, conn):
                 try:
                     # 1. 创建临时表
                     await conn.execute(create_temp_table_sql)

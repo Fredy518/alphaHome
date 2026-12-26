@@ -19,3 +19,14 @@ service/hostaddr 覆盖和不匹配的数据库/端口。不得指向生产服�
 
 无隔离实例时保留跳过结果，不允许连接生产库代替。外部 API 测试需要额外显式设置
 `ALPHAHOME_TEST_ALLOW_API=1`；数据库授权不等于 API、付费服务或生产任务授权。
+
+## 流式保存和 NAS 重建
+
+以下用例通过 `ALPHAHOME_TEST_TEMP_PG` 自行创建一次性 PostgreSQL 17 集群。确保 PostgreSQL 的 bin 目录在 PATH 中，且没有设置 libpq 服务或主机地址覆盖项。
+
+```powershell
+$env:ALPHAHOME_TEST_TEMP_PG = '1'
+.\.venv\Scripts\python.exe -B -m pytest -q --tb=short -p no:cacheprovider tests/integration/test_streaming_save_commit_isolated.py tests/integration/test_collection_rerun_isolated.py tests/integration/test_nas_security_isolated.py
+```
+
+NAS 用例固定使用两套本机回环端口，用临时库执行真实导出、恢复、交换库名及逻辑复制。故障测试用本机订阅驱动替代部署子进程，覆盖缺文件、内容变化、恢复失败、第二次改名失败、连续重建、保留独有表及保护无关槽。最后一次完整切换在测试进程中调用实际的 `bootstrap` 和 `sync-now` 入口，使用隔离账户、临时配置和回环地址。家庭 NAS 网络、账户权限和实际部署配置需单独验收。

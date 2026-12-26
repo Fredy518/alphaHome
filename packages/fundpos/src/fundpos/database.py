@@ -115,25 +115,66 @@ def _exposure_quality(row, asset: str):
     return row.get(f"{asset}_quality")
 
 
+FIXED_INCOME_FAMILIES = frozenset({"fixed_income_plus", "convertible_dominant"})
+COVERED_ESTIMATE_STATUSES = frozenset({"ok", "degraded"})
+
+
+def _normalize_primary_scenario(value) -> str | None:
+    if _missing(value):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def _scenario_exposure_records(
-    scenarios: pd.DataFrame, estimates: pd.DataFrame
+    scenarios: pd.DataFrame, estimates: pd.DataFrame, *, require_complete: bool = False
 ) -> list[dict]:
     """Normalize successful financing scenarios to a database long table."""
 
+    covered_products = {
+        str(row["master_code"])
+        for row in estimates.to_dict("records")
+        if row.get("status") in COVERED_ESTIMATE_STATUSES
+    }
     if scenarios.empty:
+        if require_complete and covered_products:
+            raise DataUnavailable(
+                "RUN_INCOMPLETE",
+                "fixed-income runs require non-empty scenarios.parquet",
+            )
         return []
     primary_by_product = {
-        str(row["master_code"]): row.get("primary_scenario")
+        str(row["master_code"]): _normalize_primary_scenario(row.get("primary_scenario"))
         for row in estimates.to_dict("records")
     }
     scenario_codes = {
         str(product_id): set(group["scenario"].astype(str))
         for product_id, group in scenarios.groupby("master_code")
     }
+    if require_complete:
+        missing_products = sorted(covered_products - set(scenario_codes))
+        if missing_products:
+            raise DataUnavailable(
+                "RUN_SCHEMA",
+                "Missing financing scenarios for covered products: "
+                + ", ".join(missing_products[:5]),
+            )
+        missing_primary = sorted(
+            product_id
+            for product_id in covered_products
+            if not primary_by_product.get(product_id)
+            or primary_by_product[product_id] not in scenario_codes.get(product_id, set())
+        )
+        if missing_primary:
+            raise DataUnavailable(
+                "RUN_SCHEMA",
+                "Missing primary financing scenario for: " + ", ".join(missing_primary[:5]),
+            )
     invalid_primary = sorted(
         product_id
         for product_id, codes in scenario_codes.items()
-        if str(primary_by_product.get(product_id)) not in codes
+        if not primary_by_product.get(product_id)
+        or primary_by_product[product_id] not in codes
     )
     if invalid_primary:
         raise DataUnavailable(
@@ -147,9 +188,11 @@ def _scenario_exposure_records(
         "scenario",
     }
     records = []
+    primary_products_with_exposures: set[str] = set()
     for row in scenarios.to_dict("records"):
         product_id = str(row["master_code"])
         scenario_code = str(row["scenario"])
+        is_primary = primary_by_product.get(product_id) == scenario_code
         for asset_code, value in row.items():
             if asset_code in identity_columns or _missing(value):
                 continue
@@ -160,6 +203,8 @@ def _scenario_exposure_records(
                     "RUN_SCHEMA",
                     f"Non-numeric scenario value: {scenario_code}/{asset_code}",
                 ) from exc
+            if is_primary:
+                primary_products_with_exposures.add(product_id)
             records.append(
                 {
                     "valuation_date": row["valuation_date"],
@@ -168,10 +213,18 @@ def _scenario_exposure_records(
                     "asset_code": str(asset_code),
                     "denominator": "fund_nav",
                     "exposure": exposure,
-                    "is_primary": primary_by_product.get(product_id) == scenario_code,
+                    "is_primary": is_primary,
                     "diagnostic_only": True,
                 }
             )
+    required_primary = covered_products if require_complete else set(scenario_codes)
+    missing_primary_exposures = sorted(required_primary - primary_products_with_exposures)
+    if missing_primary_exposures:
+        raise DataUnavailable(
+            "RUN_SCHEMA",
+            "Missing primary financing scenario exposures for: "
+            + ", ".join(missing_primary_exposures[:5]),
+        )
     return records
 
 
@@ -378,7 +431,7 @@ class FundposDatabase:
             raise DataUnavailable("RUN_SCHEMA", "Unique date/category/weighting groups required")
         family = manifest.get("model_family", "equity")
         scenario_path = run / "scenarios.parquet"
-        fixed_income = family in {"fixed_income_plus", "convertible_dominant"}
+        fixed_income = family in FIXED_INCOME_FAMILIES
         if fixed_income and not scenario_path.exists():
             raise DataUnavailable(
                 "RUN_INCOMPLETE", "fixed-income runs require scenarios.parquet"
@@ -388,6 +441,17 @@ class FundposDatabase:
             if scenario_path.exists()
             else pd.DataFrame()
         )
+        covered_products = {
+            str(row["master_code"])
+            for row in estimates.to_dict("records")
+            if row.get("status") in COVERED_ESTIMATE_STATUSES
+        }
+        if fixed_income and scenarios.empty and (
+            manifest.get("formal_publication", False) or covered_products
+        ):
+            raise DataUnavailable(
+                "RUN_INCOMPLETE", "fixed-income runs require non-empty scenarios.parquet"
+            )
         if not scenarios.empty:
             scenario_keys = {
                 "fund_code",
@@ -403,6 +467,9 @@ class FundposDatabase:
                 )
             if not scenarios.valuation_date.eq(manifest["valuation_date"]).all():
                 raise DataUnavailable("RUN_DATE_MISMATCH", manifest["valuation_date"])
+        _scenario_exposure_records(
+            scenarios, estimates, require_complete=fixed_income
+        )
         assets = (
             FIXED_INCOME_OUTPUTS
             if fixed_income
@@ -1009,7 +1076,9 @@ class FundposDatabase:
                 exposure_rows.append((run_id, row["valuation_date"], row["master_code"], asset, "fund_nav",
                     None if _missing(value) else float(value), "unavailable" if _missing(value) else (quality or row["status"]),
                     bool((quality == "diagnostic") or row["status"] == "degraded")))
-        scenario_exposures = _scenario_exposure_records(scenarios, estimates)
+        scenario_exposures = _scenario_exposure_records(
+            scenarios, estimates, require_complete=family in FIXED_INCOME_FAMILIES
+        )
         group_assets = [a for a in assets if a in aggregates]
         lock = int(self.settings.values.get("database", {}).get("lock_key", 66757110))
         evidence_stats = {}
@@ -1328,39 +1397,104 @@ class FundposDatabase:
             (publication_key,),
         )
 
+    @staticmethod
+    def _evaluate_publication_candidate(
+        cursor, run_id: str, validation_id: str
+    ) -> dict:
+        cursor.execute(
+            """SELECT r.formal_publication_eligible,v.status,v.phase,v.final_holdout_opened,
+                EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id)
+                AND NOT EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id AND g.status<>'complete'),
+                v.metrics->'acceptance_override',
+                r.model_family
+                FROM fundpos.estimation_run r JOIN fundpos.validation_result v ON v.model_version=r.model_version
+                WHERE r.run_id=%s AND v.validation_id=%s AND v.scope_version=r.scope_version""",
+            (run_id, validation_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return {
+                "eligible": False,
+                "approval_mode": None,
+                "reason": (
+                    "Publication requires final validation and complete count/AUM gates "
+                    "or an explicit project-owner exception"
+                ),
+            }
+        try:
+            owner_exception = _owner_exception(row[5]) if row[5] else None
+        except ProtocolError as exc:
+            return {"eligible": False, "approval_mode": None, "reason": str(exc)}
+        standard_approval = bool(
+            row[0]
+            and row[1] in {"complete", "passed"}
+            and row[2] == "final"
+            and row[3]
+            and row[4]
+        )
+        exception_approval = bool(
+            row[0]
+            and row[1] == "passed"
+            and row[2] == "approval"
+            and owner_exception is not None
+            and (row[4] or owner_exception["allow_partial_groups"])
+        )
+        if not (standard_approval or exception_approval):
+            return {
+                "eligible": False,
+                "approval_mode": None,
+                "reason": (
+                    "Publication requires final validation and complete count/AUM gates "
+                    "or an explicit project-owner exception"
+                ),
+            }
+        model_family = row[6]
+        approval_mode = "project_owner_exception" if exception_approval else "standard"
+        if model_family in FIXED_INCOME_FAMILIES:
+            cursor.execute(
+                """WITH covered AS (
+                    SELECT DISTINCT product_id FROM fundpos.fund_estimate
+                    WHERE run_id=%s AND status IN ('ok', 'degraded')
+                ), scen AS (
+                    SELECT product_id, bool_or(is_primary) AS has_primary
+                    FROM fundpos.fund_scenario_exposure
+                    WHERE run_id=%s
+                    GROUP BY product_id
+                )
+                SELECT
+                    (SELECT count(*) FROM fundpos.fund_scenario_exposure WHERE run_id=%s),
+                    (SELECT count(*) FROM covered c LEFT JOIN scen s USING(product_id) WHERE s.product_id IS NULL),
+                    (SELECT count(*) FROM covered c LEFT JOIN scen s USING(product_id) WHERE NOT coalesce(s.has_primary, false))""",
+                (run_id, run_id, run_id),
+            )
+            scenario_count, missing_covered, missing_primary = cursor.fetchone()
+            if not scenario_count:
+                return {
+                    "eligible": False,
+                    "approval_mode": None,
+                    "reason": "Fixed-income formal publication requires non-empty scenario exposures",
+                }
+            if missing_covered:
+                return {
+                    "eligible": False,
+                    "approval_mode": None,
+                    "reason": "Fixed-income formal publication is missing scenario exposures for covered products",
+                }
+            if missing_primary:
+                return {
+                    "eligible": False,
+                    "approval_mode": None,
+                    "reason": "Fixed-income formal publication is missing primary scenario exposures",
+                }
+        return {"eligible": True, "approval_mode": approval_mode, "reason": None}
+
     def publish(self, run_id: str, validation_id: str, publication_key: str):
         with self.connect() as connection, connection.transaction(), connection.cursor() as cursor:
             self._lock_publication(cursor, publication_key)
-            cursor.execute("""SELECT r.formal_publication_eligible,v.status,v.phase,v.final_holdout_opened,
-                EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id)
-                AND NOT EXISTS(SELECT 1 FROM fundpos.group_estimate g WHERE g.run_id=r.run_id AND g.status<>'complete'),
-                v.metrics->'acceptance_override'
-                FROM fundpos.estimation_run r JOIN fundpos.validation_result v ON v.model_version=r.model_version
-                WHERE r.run_id=%s AND v.validation_id=%s AND v.scope_version=r.scope_version""", (run_id, validation_id))
-            row = cursor.fetchone()
-            owner_exception = _owner_exception(row[5]) if row and row[5] else None
-            standard_approval = bool(
-                row
-                and row[0]
-                and row[1] in {"complete", "passed"}
-                and row[2] == "final"
-                and row[3]
-                and row[4]
-            )
-            exception_approval = bool(
-                row
-                and row[0]
-                and row[1] == "passed"
-                and row[2] == "approval"
-                and owner_exception is not None
-                and (row[4] or owner_exception["allow_partial_groups"])
-            )
-            if not (standard_approval or exception_approval):
-                raise ProtocolError(
-                    "Publication requires final validation and complete count/AUM gates "
-                    "or an explicit project-owner exception"
-                )
-            approval_mode = "project_owner_exception" if exception_approval else "standard"
+            check = self._evaluate_publication_candidate(cursor, run_id, validation_id)
+            if not check["eligible"]:
+                raise ProtocolError(check["reason"])
+            approval_mode = check["approval_mode"]
             cursor.execute(
                 """SELECT validation_id,is_current,revoked_at FROM fundpos.publication
                    WHERE publication_key=%s AND run_id=%s""",
@@ -1370,12 +1504,26 @@ class FundposDatabase:
             if existing:
                 if existing[0] != validation_id:
                     raise ProtocolError("This run was already published using a different validation")
+                if existing[2] is not None:
+                    return {
+                        "status": "revoked",
+                        "publication_key": publication_key,
+                        "run_id": run_id,
+                        "validation_id": validation_id,
+                        "is_current": False,
+                        "revoked_at": (
+                            existing[2].isoformat()
+                            if hasattr(existing[2], "isoformat")
+                            else str(existing[2])
+                        ),
+                        "approval_mode": approval_mode,
+                    }
                 return {
                     "status": "reused",
                     "publication_key": publication_key,
                     "run_id": run_id,
                     "validation_id": validation_id,
-                    "is_current": bool(existing[1] and existing[2] is None),
+                    "is_current": bool(existing[1]),
                     "approval_mode": approval_mode,
                 }
 
@@ -1436,9 +1584,23 @@ class FundposDatabase:
             cursor.execute("""INSERT INTO fundpos.publication_event(publication_key,run_id,event_type,event_at,detail)
                 VALUES(%s,%s,'revoked',clock_timestamp(),%s::jsonb)""",
                 (publication_key, row[0], _json({"reason": reason})))
-            cursor.execute("""UPDATE fundpos.publication SET is_current=true WHERE publication_id=(SELECT publication_id
-                FROM fundpos.publication WHERE publication_key=%s AND revoked_at IS NULL
-                ORDER BY published_at DESC,publication_id DESC LIMIT 1)""", (publication_key,))
+            cursor.execute(
+                """SELECT publication_id, run_id, validation_id
+                   FROM fundpos.publication
+                   WHERE publication_key=%s AND revoked_at IS NULL
+                   ORDER BY published_at DESC, publication_id DESC""",
+                (publication_key,),
+            )
+            for cand_pub_id, cand_run_id, cand_validation_id in cursor.fetchall():
+                check = self._evaluate_publication_candidate(
+                    cursor, cand_run_id, cand_validation_id
+                )
+                if check["eligible"]:
+                    cursor.execute(
+                        "UPDATE fundpos.publication SET is_current=true WHERE publication_id=%s",
+                        (cand_pub_id,),
+                    )
+                    break
 
     def reconcile(self, run: Path, *, expected_run_id: str | None = None):
         data = self.preflight_run(run)

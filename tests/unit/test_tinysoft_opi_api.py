@@ -294,3 +294,58 @@ async def test_opi_exec_rejects_session_key_without_wrapper_function():
 
     with pytest.raises(TinySoftAPIError, match="run_func_name"):
         await api.exec("return 1;")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,retryable", [(408, True), (500, True), (502, True), (503, True), (401, False), (403, False), (400, False)])
+async def test_opi_http_status_retry_classification(status, retryable):
+    from alphahome.common.collection_retry import is_transient_collection_error
+    from alphahome.fetchers.sources.tinysoft import TinySoftAuthError, TinySoftTransientError
+
+    transport = _CaptureTransport((status, {}, {"error": "boom"}))
+    api = TinySoftOPIAPI(user="u", password="p", transport=transport, request_interval=0)
+    expected = TinySoftTransientError if retryable else (TinySoftAuthError if status in (401, 403) else TinySoftAPIError)
+    with pytest.raises(expected) as exc_info:
+        await api.exec("return 1;")
+    assert is_transient_collection_error(exc_info.value) is retryable
+    assert len(transport.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_opi_aiohttp_timeout_disconnect_and_ssl_classification(monkeypatch):
+    import asyncio
+    import ssl
+    import aiohttp
+    from alphahome.common.collection_retry import is_transient_collection_error
+    from alphahome.fetchers.sources.tinysoft import TinySoftTransientError
+
+    class _RaisingSession:
+        def __init__(self, exc):
+            self.closed = False
+            self._exc = exc
+
+        def post(self, *args, **kwargs):
+            raise self._exc
+
+        async def close(self):
+            self.closed = True
+
+    for exc in (
+        asyncio.TimeoutError(),
+        aiohttp.ClientConnectionError("reset"),
+        aiohttp.ClientPayloadError("truncated"),
+    ):
+        monkeypatch.setattr(opi_api_module.aiohttp, "ClientSession", lambda e=exc: _RaisingSession(e))
+        api = TinySoftOPIAPI(user="u", password="p", request_interval=0)
+        with pytest.raises(TinySoftTransientError) as exc_info:
+            await api.exec("return 1;")
+        assert is_transient_collection_error(exc_info.value) is True
+        await api.close()
+
+    ssl_err = ssl.SSLError("bad cert")
+    monkeypatch.setattr(opi_api_module.aiohttp, "ClientSession", lambda: _RaisingSession(ssl_err))
+    api = TinySoftOPIAPI(user="u", password="p", request_interval=0)
+    with pytest.raises(TinySoftAPIError) as exc_info:
+        await api.exec("return 1;")
+    assert is_transient_collection_error(exc_info.value) is False
+    await api.close()
