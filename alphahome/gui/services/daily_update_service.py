@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
+import os
+import subprocess
 import sys
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from ...common.collection_receipt import terminal_receipt_missing
@@ -1010,6 +1014,37 @@ async def handle_get_daily_update_plan(
         return {"status": "error", "error": str(exc), "groups": []}
 
 
+def _request_nas_sync(database_url: str | None) -> bool:
+    """Wake the enrolled mirror only for the configured local writer."""
+    if sys.platform != "win32" or not database_url:
+        return False
+    try:
+        path = Path.home() / ".alphahome" / "nas_mirror.json"
+        if not path.is_file():
+            return False
+        enrolled = json.loads(path.read_text(encoding="utf-8-sig"))["source"]
+        endpoint = urlsplit(database_url)
+        if (
+            endpoint.hostname not in ("localhost", "127.0.0.1", "::1")
+            or enrolled["host"] not in ("localhost", "127.0.0.1", "::1")
+            or (endpoint.port or 5432) != enrolled["port"]
+            or endpoint.path != "/" + enrolled["database"]
+        ):
+            return False
+        tool = Path(os.environ["SystemRoot"]) / "System32" / "schtasks.exe"
+        subprocess.run(
+            [str(tool), "/Run", "/TN", "AlphaHome-NAS-Mirror"],
+            check=True,
+            timeout=8,
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return True
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        logger.warning("NAS 同步任务未能即时启动，等待定时任务补跑 (%s)", type(exc).__name__)
+        return False
+
+
 async def handle_run_daily_update(
     db_manager: Any, as_of_date: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -1116,6 +1151,10 @@ async def handle_run_daily_update(
             "policy_hash": _cached_plan["policy_hash"],
             "plan": _cached_plan,
         }
+        if overall == "success":
+            result["nas_sync_requested"] = await asyncio.to_thread(
+                _request_nas_sync, _database_url(db_manager)
+            )
         _send(
             "DAILY_UPDATE_COMPLETE",
             {"success": overall == "success", "result": result},
