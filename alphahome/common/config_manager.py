@@ -202,6 +202,16 @@ class ConfigManager:
         database_config = self.load_config().get("database", {})
         return database_config.get("url") if isinstance(database_config, dict) else None
 
+    def get_minute_database_url(self) -> Optional[str]:
+        """分钟写入连接独立配置。显式空环境变量用于关闭写入。"""
+        value = os.environ.get("ALPHAHOME_MINUTE_DATABASE_URL")
+        if value is None:
+            section = self.load_config().get("minute_database", {})
+            value = section.get("url") if isinstance(section, dict) else None
+        if not isinstance(value, str):
+            return None
+        return value.strip() or None
+
     def get_tushare_token(self) -> str:
         """获取Tushare API Token"""
         api_config = self.load_config().get("api", {})
@@ -354,6 +364,11 @@ def get_database_url() -> Optional[str]:
 def get_tushare_token() -> str:
     """获取Tushare API Token"""
     return _config_manager.get_tushare_token()
+
+
+def get_minute_database_url() -> Optional[str]:
+    """Separate connection for minute bars. Never inherit the daily database URL."""
+    return _config_manager.get_minute_database_url()
 
 
 def get_tinysoft_config() -> Dict[str, Any]:

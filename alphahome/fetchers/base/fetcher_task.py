@@ -457,7 +457,7 @@ class FetcherTask(BaseTask, ABC):
         batch_gen_params = {**kwargs, "start_date": start_date, "end_date": end_date}
         from ..tools.calendar import reset_calendar_db_manager, set_calendar_db_manager
 
-        calendar_token = set_calendar_db_manager(self.db)
+        calendar_token = set_calendar_db_manager(getattr(self, "reference_db", self.db))
         try:
             return await self.get_batch_list(**batch_gen_params)
         finally:
@@ -1301,7 +1301,7 @@ class FetcherTask(BaseTask, ABC):
             batch_gen_params = {**kwargs, **{"start_date": start_date, "end_date": end_date}}
             from ..tools.calendar import reset_calendar_db_manager, set_calendar_db_manager
 
-            calendar_token = set_calendar_db_manager(self.db)
+            calendar_token = set_calendar_db_manager(getattr(self, "reference_db", self.db))
             try:
                 batches = await self.get_batch_list(**batch_gen_params)
             finally:

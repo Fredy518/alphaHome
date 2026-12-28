@@ -5,16 +5,19 @@
 Tinysoft 分钟级 A 股行情任务
 
 说明：
-- 使用 pyTSL query 接口按“股票 × 日期区间”拉取分钟线
-- 默认拉取 1 分钟线，可通过 task_config.cycle 覆盖为 5 分钟等
+- OPI 或 pyTSL 按“股票 × 日期区间”拉取分钟线
+- 独立分钟库只保存 1 分钟线，其他周期可通过 API 单独查询
 """
 
+import math
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
 import pandas as pd
 
 from ...sources.tinysoft import TinySoftTask
+from ...sources.tinysoft.minute_store import MinuteDB
+from ....common.config_manager import get_minute_database_url
 from ...sources.tushare.batch_utils import generate_natural_day_batches, normalize_date_range
 from ....common.task_system.task_decorator import task_register
 from ....common.constants import UpdateTypes
@@ -83,6 +86,9 @@ class TinySoftStockMinuteTask(TinySoftTask):
     default_query_timeout_ms = 45_000
     default_request_interval = 0.2
     default_cycle = "1分钟线"
+    default_normalize_units = True
+    default_volume_scale = 0.01
+    default_amount_scale = 0.001
     default_batch_days = 1
     default_symbol_batch_size = 50
     default_symbols = ["000001.SZ"]
@@ -118,7 +124,7 @@ class TinySoftStockMinuteTask(TinySoftTask):
         "low": {"type": "NUMERIC(15,4)"},
         "close": {"type": "NUMERIC(15,4)"},
         "volume": {"type": "NUMERIC(20,4)"},
-        "amount": {"type": "NUMERIC(20,4)"},
+        "amount": {"type": "NUMERIC(24,6)"},
     }
 
     indexes = [
@@ -141,6 +147,79 @@ class TinySoftStockMinuteTask(TinySoftTask):
     ]
 
     validation_mode = "report"
+
+    def __init__(
+        self, db_connection, tinysoft_config=None, api=None, minute_database_url=None, **kwargs
+    ):
+        # Factory-owned connection is strictly for symbol lists and calendars.
+        self.reference_db = db_connection
+        url = get_minute_database_url() if minute_database_url is None else minute_database_url
+        writer = MinuteDB(url, getattr(db_connection, "connection_string", None)) if url else None
+        super().__init__(writer, tinysoft_config=tinysoft_config, api=api, **kwargs)
+
+    def _require_minute_store(self, **kwargs):
+        if not isinstance(self.db, MinuteDB):
+            raise ValueError("未配置独立分钟库，拒绝写入日频库")
+        if any(
+            self._normalize_cycle(v) != "1分钟线"
+            for v in (self.cycle, kwargs.get("cycle", self.cycle))
+        ):
+            raise ValueError("独立分钟表只允许写入 1 分钟线")
+        if not self._normalizing(kwargs) or not self._normalizing({}):
+            raise ValueError("独立分钟表要求统一成交量和成交额单位")
+
+    async def _pre_execute(self, stop_event=None, **kwargs):
+        self._require_minute_store(**kwargs)
+        await self.db.prepare()
+        await super()._pre_execute(stop_event=stop_event, **kwargs)
+
+    async def _ensure_table_exists(self, stop_event=None, **kwargs):
+        # Never let the generic installer create an ordinary heap here.
+        self._require_minute_store(**kwargs)
+        await self.db.prepare()
+
+    async def _save_to_database(self, data, stop_event=None, **kwargs):
+        self._require_minute_store(**kwargs)
+        await self.db.ensure_months(self.table_name, data)
+        return await super()._save_to_database(data, stop_event=stop_event, **kwargs)
+
+    async def _close_api_resource(self):
+        try:
+            await super()._close_api_resource()
+        finally:
+            if self.db is not None:
+                await self.db.close()
+
+    def _normalizing(self, options):
+        setting = options.get(
+            "normalize_units",
+            self.task_specific_config.get("normalize_units", self.default_normalize_units),
+        )
+        return self._parse_bool(setting, default=True)
+
+    def _normalize_turnover(self, df, options, *, markets=None):
+        """Write lots and thousand CNY. SH index volume is already in lots."""
+        if not self._normalizing(options):
+            return
+        cfg = {**self.task_specific_config, **options}
+
+        def scale(value):
+            value = float(value)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("分钟量额转换系数必须是有限正数")
+            return value
+
+        if "volume" in df:
+            factor = scale(cfg.get("volume_scale", self.default_volume_scale))
+            if markets is not None:
+                by_market = {"SH": 1.0, **cfg.get("volume_scale_by_market", {})}
+                factors = pd.Series(factor, index=df.index)
+                for market, ratio in by_market.items():
+                    factors.loc[markets.eq(market.upper())] = scale(ratio)
+                factor = factors
+            df["volume"] = df["volume"] * factor
+        if "amount" in df:
+            df["amount"] = df["amount"] * scale(cfg.get("amount_scale", self.default_amount_scale))
 
     @staticmethod
     def _parse_symbol_list(raw_symbols: Any) -> List[str]:
@@ -314,6 +393,8 @@ class TinySoftStockMinuteTask(TinySoftTask):
         df = df.dropna(subset=["trade_time"])
         if df.empty:
             return pd.DataFrame()
+        if getattr(df["trade_time"].dtype, "tz", None) is not None:
+            df["trade_time"] = df["trade_time"].dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
 
         if "ts_code" not in df.columns and "tsl_code" in df.columns:
             df["ts_code"] = df["tsl_code"].map(tinysoft_symbol_to_ts_code)
@@ -344,6 +425,7 @@ class TinySoftStockMinuteTask(TinySoftTask):
             return pd.DataFrame()
 
         df = super().process_data(df, **kwargs)
+        self._normalize_turnover(df, kwargs)
 
         required_columns = {"ts_code", "trade_time", "trade_date"}
         if not required_columns.issubset(df.columns):

@@ -74,13 +74,13 @@ class TinySoftFundMinuteTask(TinySoftStockMinuteTask):
 
     async def _load_market_symbols_from_db(self, *, silent: bool = False) -> List[str]:
         """从数据库加载场内基金代码。"""
-        if not self.db:
+        if not self.reference_db:
             return []
 
         for table in self.default_symbol_source_tables:
             try:
                 schema, table_name = table.split(".", 1)
-                columns = await self.db.get_column_names(table)
+                columns = await self.reference_db.get_column_names(table)
                 if not columns or "ts_code" not in columns:
                     continue
 
@@ -95,7 +95,7 @@ class TinySoftFundMinuteTask(TinySoftStockMinuteTask):
                     query += " AND status = 'L'"
                 query += " ORDER BY ts_code"
 
-                rows = await self.db.fetch(query)
+                rows = await self.reference_db.fetch(query)
                 if not rows:
                     continue
 
@@ -246,40 +246,6 @@ class TinySoftFundMinuteTask(TinySoftStockMinuteTask):
                 final_batches.append(batch_params)
 
         return final_batches
-
-    def process_data(self, data, **kwargs):
-        df = super().process_data(data, **kwargs)
-        if df is None or df.empty:
-            return df
-
-        normalize_units = self._parse_bool(
-            kwargs.get(
-                "normalize_units",
-                self.task_specific_config.get("normalize_units", self.default_normalize_units),
-            ),
-            default=self.default_normalize_units,
-        )
-        if normalize_units:
-            volume_scale = self._parse_float(
-                kwargs.get(
-                    "volume_scale",
-                    self.task_specific_config.get("volume_scale", self.default_volume_scale),
-                ),
-                self.default_volume_scale,
-            )
-            amount_scale = self._parse_float(
-                kwargs.get(
-                    "amount_scale",
-                    self.task_specific_config.get("amount_scale", self.default_amount_scale),
-                ),
-                self.default_amount_scale,
-            )
-            if "volume" in df.columns:
-                df["volume"] = df["volume"] * volume_scale
-            if "amount" in df.columns:
-                df["amount"] = df["amount"] * amount_scale
-
-        return df
 
     async def _post_execute(self, result, stop_event=None, **kwargs):
         # 当前不复用股票分钟的质量检查 SQL。

@@ -143,7 +143,7 @@ class TinySoftIndexMinuteTask(TinySoftStockMinuteTask):
         "low": {"type": "NUMERIC(15,4)"},
         "close": {"type": "NUMERIC(15,4)"},
         "volume": {"type": "NUMERIC(20,4)"},
-        "amount": {"type": "NUMERIC(20,4)"},
+        "amount": {"type": "NUMERIC(24,6)"},
     }
 
     indexes = [
@@ -194,14 +194,14 @@ class TinySoftIndexMinuteTask(TinySoftStockMinuteTask):
 
     async def _load_market_symbol_pairs_from_db(self, *, silent: bool = False) -> List[Dict[str, str]]:
         """从数据库加载可直接映射到 Tinysoft 的指数代码。"""
-        if not self.db:
+        if not self.reference_db:
             return []
 
         suffix_pattern = "|".join(INDEX_TINYSOFT_PREFIXES)
         for table in self.default_symbol_source_tables:
             try:
                 schema, table_name = table.split(".", 1)
-                columns = await self.db.get_column_names(table)
+                columns = await self.reference_db.get_column_names(table)
                 if not columns or "ts_code" not in columns:
                     continue
 
@@ -212,7 +212,7 @@ class TinySoftIndexMinuteTask(TinySoftStockMinuteTask):
                 ORDER BY ts_code
                 """
 
-                rows = await self.db.fetch(query)
+                rows = await self.reference_db.fetch(query)
                 if not rows:
                     continue
 
@@ -365,6 +365,8 @@ class TinySoftIndexMinuteTask(TinySoftStockMinuteTask):
         )
         exchange = str(kwargs.get("exchange") or self.default_exchange)
         if use_trade_day_batches:
+            if self.reference_db is None:
+                raise ValueError("交易日分批需要日频参考库")
             date_batches = await generate_trade_day_batches(
                 start_date=start_date,
                 end_date=end_date,
@@ -517,32 +519,8 @@ class TinySoftIndexMinuteTask(TinySoftStockMinuteTask):
 
         df = TinySoftTask.process_data(self, df, **kwargs)
 
-        normalize_units = self._parse_bool(
-            kwargs.get(
-                "normalize_units",
-                self.task_specific_config.get("normalize_units", self.default_normalize_units),
-            ),
-            default=self.default_normalize_units,
-        )
-        if normalize_units:
-            volume_scale = self._parse_float(
-                kwargs.get(
-                    "volume_scale",
-                    self.task_specific_config.get("volume_scale", self.default_volume_scale),
-                ),
-                self.default_volume_scale,
-            )
-            amount_scale = self._parse_float(
-                kwargs.get(
-                    "amount_scale",
-                    self.task_specific_config.get("amount_scale", self.default_amount_scale),
-                ),
-                self.default_amount_scale,
-            )
-            if "volume" in df.columns:
-                df["volume"] = df["volume"] * volume_scale
-            if "amount" in df.columns:
-                df["amount"] = df["amount"] * amount_scale
+        # A requested code can be an alias. Units follow the actual feed's StockID.
+        self._normalize_turnover(df, kwargs, markets=derived_ts_code.str.rsplit(".", n=1).str[-1])
 
         target_columns = [c for c in self.schema_def.keys() if c in df.columns]
         df = df[target_columns]
