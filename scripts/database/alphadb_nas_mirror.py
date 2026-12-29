@@ -50,6 +50,10 @@ class Blocked(Exception):
     """Safe operator-facing reason, without driver error text or credentials."""
 
 
+class MirrorBusy(Blocked):
+    """A different session owns the target's advisory lock."""
+
+
 def require(condition, reason):
     if not condition:
         raise Blocked(reason)
@@ -327,7 +331,8 @@ def locked_target(profile):
     with closing(connection(profile, "target", writable=True)) as c:
         with c.cursor() as q:
             q.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_ID,))
-            require(q.fetchone()[0], "another mirror run is active")
+            if not q.fetchone()[0]:
+                raise MirrorBusy("another mirror run is active")
             q.execute(
                 "SELECT count(*) FROM pg_subscription WHERE subdbid="
                 "(SELECT oid FROM pg_database WHERE datname=current_database())"

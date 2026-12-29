@@ -196,6 +196,21 @@ async def test_opt_in_unchanged_guard_is_null_safe_and_ignores_ingestion_time():
 
 
 @pytest.mark.asyncio
+async def test_unchanged_guard_can_be_requested_by_a_single_fetch_task():
+    from types import SimpleNamespace
+
+    connection = _FakeConnection()
+    harness = _CopyHarness(connection)
+    for enabled in (True, False):
+        target = SimpleNamespace(skip_unchanged_upserts=enabled)
+        await harness.copy_from_dataframe(
+            pd.DataFrame({"id": [1], "value": [10]}), target=target, conflict_columns=["id"]
+        )
+    merges = [call["sql"] for call in connection.execute_calls if "ON CONFLICT" in call["sql"]]
+    assert ' WHERE ' in merges[0] and ' WHERE ' not in merges[1]
+
+
+@pytest.mark.asyncio
 async def test_default_bulk_upsert_keeps_its_existing_update_policy():
     connection = _FakeConnection()
     harness = _CopyHarness(connection)

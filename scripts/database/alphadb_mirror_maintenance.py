@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 import uuid
 
 from psycopg2 import sql
@@ -338,7 +339,18 @@ def check(profile, kind):
 
 def scheduled(profile):
     root = Path(profile["spool"])
-    result = m.sync(profile)
+    # A manual transfer can overlap the two-hour trigger. Do not report
+    # success until we have acquired the same lock and caught up ourselves.
+    for attempt in range(121):
+        try:
+            result = m.sync(profile)
+            break
+        except m.MirrorBusy:
+            if attempt == 120:
+                raise
+            time.sleep(30)
+    if attempt:
+        result["lock_retries"] = attempt
     result["checks"] = []
     now = datetime.now().astimezone()
     for kind in ("daily", "weekly", "monthly"):

@@ -15,6 +15,8 @@ Exit status: 0 clean, 2 when a hard anomaly is present, 1 for usage or connectio
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+import csv
 import json
 import re
 import sys
@@ -1026,6 +1028,22 @@ def check_nan(
     return findings
 
 
+def _capex_key(item: dict) -> tuple:
+    return tuple(item.get(k) for k in ("ts_code", "report_period", "valid_from", "source_version_hash")) + (
+        Decimal(str(item["capex_cash_ytd"])) if item.get("capex_cash_ytd") is not None else None,
+    )
+
+
+def _reviewed_capex() -> dict[tuple, str]:
+    # Rows independently reviewed against the exact dated source report.
+    # The secondary provider may only have a later restatement.
+    path = Path(__file__).with_name("fcf_capex_review.csv")
+    if not path.is_file():
+        return {}
+    with path.open(encoding="utf-8", newline="") as stream:
+        return {_capex_key(r): r["tinysoft_48"] for r in csv.DictReader(stream)}
+
+
 def check_fcf(db: ReadOnlyDatabase, as_of: date, sample_limit: int) -> list[Finding]:
     params = {"as_of": as_of, "limit": sample_limit}
     row = db.query(
@@ -1069,18 +1087,38 @@ def check_fcf(db: ReadOnlyDatabase, as_of: date, sample_limit: int) -> list[Find
         "partitions_without_single_open_version": broken_partitions,
     }
     capex_samples: list[Any] = []
+    reviewed = Counter()
     if row[3]:
-        capex_samples = [
-            item[0]
-            for item in db.query(
-                """
-                SELECT to_jsonb(f) FROM features.stock_fcf_scope f
-                WHERE f.capex_cash_ytd < 0
-                ORDER BY f.valid_from DESC, f.ts_code LIMIT %(limit)s
-                """,
-                params,
-            )
-        ]
+        versions = _reviewed_capex()
+        negatives = db.query(
+            """
+            SELECT to_jsonb(f) || jsonb_build_object(
+                   'capex_cash_ytd', f.capex_cash_ytd::text,
+                   'raw_match', EXISTS (
+                      SELECT 1 FROM rawdata.fina_cashflow r
+                      WHERE r.ts_code = f.ts_code AND r.end_date = f.report_period
+                        AND r.ann_date = f.source_ann_date AND r.report_type = 1
+                        AND r.f_ann_date IS NOT DISTINCT FROM f.source_f_ann_date
+                        AND r.n_cashflow_act IS NOT DISTINCT FROM f.operating_cash_ytd
+                        AND r.free_cashflow IS NOT DISTINCT FROM f.tushare_free_cashflow
+                        AND r.c_pay_acq_const_fiolta = f.capex_cash_ytd))
+            FROM features.stock_fcf_scope f
+            WHERE f.capex_cash_ytd < 0
+            ORDER BY f.valid_from DESC, f.ts_code
+            """,
+            params,
+        )
+        for (item,) in negatives:
+            key = _capex_key(item)
+            if item.get("raw_match") is True and key in versions:
+                reviewed[versions.pop(key)] += 1
+            elif len(capex_samples) < sample_limit:
+                capex_samples.append(item)
+    unknown = row[3] - sum(reviewed.values())
+    sign_metrics = {
+        "capex_negative": row[3], "reviewed_source_matches": sum(reviewed.values()),
+        "unreviewed_or_changed": unknown, "tinysoft_48_comparison": dict(reviewed),
+    }
     return [
         finding(
             "fcf.version_window",
@@ -1101,10 +1139,10 @@ def check_fcf(db: ReadOnlyDatabase, as_of: date, sample_limit: int) -> list[Find
         finding(
             "fcf.capex_sign",
             WARN,
-            row[3],
-            "capex cash is a non-negative outflow",
-            f"{row[3]} row(s) carry a negative capex outflow",
-            {"capex_negative": row[3]},
+            unknown,
+            f"{row[3]} signed negative outflow(s) agree with reviewed source versions",
+            f"{unknown} new, changed or unmatched negative capex outflow(s)",
+            sign_metrics,
             capex_samples,
         ),
         note(

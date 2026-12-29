@@ -103,6 +103,9 @@ def test_export_interruption_replay_and_independent_changes(monkeypatch, tmp_pat
 
         if tracker:
             m.sync(profile)
+            # Production's publication also covers tables added afterwards.
+            # Confirm snapshot acknowledgement can delete only visible events.
+            write_source("CREATE PUBLICATION sample_all FOR ALL TABLES")
             assert m.delta.enable(profile)["tracked"] == 1
             assert m.delta.enable(profile)["tracked"] == 1
 

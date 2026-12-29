@@ -22,6 +22,8 @@ import pandas as pd
 
 # 导入基础类和装饰器
 from ...sources.tushare.tushare_task import TushareTask
+from alphahome.common.constants import UpdateTypes
+from .sse_share_reference import complete_sse_market
 from alphahome.common.task_system.task_decorator import task_register
 from ...tools.calendar import get_last_trade_day, get_next_trade_day, get_trade_cal
 from .szse_share_reference import load_szse_reference, normalize_share_rows, reconcile_share_dates
@@ -188,28 +190,36 @@ class TushareFundShareTask(TushareTask):
         # stopped reporting its size. Keep dated exchange observations intact.
         reference_keys = pd.MultiIndex.from_arrays([reference.ts_code, pd.to_datetime(reference.trade_date)])
         source_keys = pd.MultiIndex.from_frame(data[["ts_code", "trade_date"]])
-        report_dates = pd.to_datetime(reference.attrs.get("exchange_report_dates", reference.trade_date))
+        report_dates = set(pd.to_datetime(reference.attrs.get("exchange_report_dates", reference.trade_date)))
         missing = data.loc[
             data.ts_code.isin(sz_codes) & data.trade_date.between(start_ts, end_ts)
             & data.trade_date.isin(report_dates) & ~source_keys.isin(reference_keys)
         ]
+        termination_rows = []
         if not missing.empty:
             ended = await self.db.fetch(
                 """SELECT ts_code, due_date, delist_date FROM tushare.fund_basic
                    WHERE ts_code = ANY($1::text[]) AND status = 'D'
                      AND due_date IS NOT NULL AND due_date <= delist_date
-                     AND due_date < $2 AND delist_date <= CURRENT_DATE""",
+                     AND due_date <= $2 AND delist_date <= CURRENT_DATE""",
                 missing.ts_code.unique().tolist(), end_ts.date(),
             )
             for row in ended:
                 code = row["ts_code"]
-                omitted = missing.loc[(missing.ts_code == code) & missing.trade_date.gt(pd.Timestamp(row["due_date"]))]
+                due = pd.Timestamp(row["due_date"])
+                omitted = missing.loc[(missing.ts_code == code) & missing.trade_date.ge(due)]
                 if omitted.empty:
                     continue
                 last_report = pd.to_datetime(reference.loc[reference.ts_code == code, "trade_date"]).max()
                 if omitted.trade_date.min() < last_report:
                     raise ValueError(f"fund_share_exchange_reference_gap: {code} on {omitted.trade_date.min().date()} before {last_report.date()}")
                 delisted = pd.Timestamp(row["delist_date"])
+                # A market-wide missing report is not evidence of termination.
+                tail_days = set(days[(days >= omitted.trade_date.min()) & (days <= min(delisted, end_ts))])
+                if not tail_days.issubset(report_dates) or (
+                    start_ts <= delisted <= end_ts and delisted not in report_dates
+                ):
+                    raise ValueError(f"fund_share_exchange_reference_gap: {code}, incomplete market report through delisting")
                 if end_ts < delisted:
                     # A batch boundary can fall inside liquidation. A later
                     # exchange observation would make this an interior gap.
@@ -224,18 +234,40 @@ class TushareFundShareTask(TushareTask):
                     expected = set(future_days[(future_days > end_ts) & (future_days <= delisted)])
                     if delisted not in expected or not expected.issubset(later.attrs["exchange_report_dates"]):
                         raise ValueError(f"fund_share_exchange_reference_gap: {code}, incomplete market report through delisting")
+                # Keep the supplier's actual termination-day observation as
+                # unverified, regardless of where the request was split. Do
+                # not relabel a subsequent liquidation row onto this date.
+                on_due = omitted[omitted.trade_date.eq(due)]
+                if not on_due.empty:
+                    termination_rows.append(on_due)
+                data = data.drop(index=omitted.index)
+                omitted = omitted.loc[omitted.trade_date.gt(due)]
+                if omitted.empty:
+                    continue
                 self.logger.warning(
                     "fund_share 清算退市产品缺少交易所尾部观测，略过供应商记录: %s",
                     json.dumps([{"ts_code": code, "trade_date": str(r.trade_date.date()), "fd_share": str(r.fd_share),
                                  "due_date": str(row["due_date"]), "delist_date": str(row["delist_date"]),
                                  "reason": "liquidated_sz_etf_no_dated_exchange_row"} for r in omitted.itertuples()]),
                 )
-                data = data.drop(index=omitted.index)
         result = reconcile_share_dates(
             data, reference, days, start_ts, end_ts, retain_unreferenced=True,
             allow_exchange_value_corrections=True,
             allow_exchange_missing_rows=True,
         )
+        if termination_rows:
+            evidence = dict(result.attrs)
+            evidence["unverified_termination_rows"] = [
+                {"ts_code": r.ts_code, "trade_date": str(r.trade_date.date()), "fd_share": str(r.fd_share)}
+                for frame in termination_rows for r in frame.itertuples()
+            ]
+            parts = [result] if not result.empty else []
+            result = normalize_share_rows(pd.concat([*parts, *termination_rows], ignore_index=True))
+            result.attrs.update(evidence)
+            self.logger.info("fund_share 已退市产品终止日仅保留未认证供应商记录: %s",
+                             json.dumps(evidence["unverified_termination_rows"], ensure_ascii=False))
+        if not single_code and getattr(self, "update_type", None) == UpdateTypes.SMART:
+            result = await complete_sse_market(self, result, end_ts)
         recovered = result.attrs.get('exchange_missing_rows_recovered', [])
         if recovered:
             self.logger.warning('fund_share 供应商缺失日期由交易所原始逐日记录补齐: %s',

@@ -80,3 +80,40 @@ def test_cli_records_failure_with_no_driver_details(tmp_path, monkeypatch):
     monkeypatch.setattr(maintenance, "scheduled", lambda p: dict(status="current"))
     assert mirror.main() == 0
     assert not mirror.read(tmp_path / "alert.json")["active"]
+
+
+def test_scheduled_rechecks_once_owner_finishes(tmp_path, monkeypatch):
+    events = []
+
+    def sync(profile):
+        events.append("sync")
+        if len(events) == 1:
+            raise mirror.MirrorBusy("another mirror run is active")
+        return dict(status="current", generation="b")
+
+    monkeypatch.setattr(mirror, "sync", sync)
+    monkeypatch.setattr(maintenance.time, "sleep", events.append)
+    monkeypatch.setattr(maintenance, "due", lambda *a: False)
+    result = maintenance.scheduled(dict(spool=str(tmp_path)))
+    assert events == ["sync", 30, "sync"]
+    assert result["generation"] == "b" and result["lock_retries"] == 1
+
+
+@pytest.mark.parametrize("exception,waits", [(mirror.Blocked, 0), (mirror.MirrorBusy, 120)])
+def test_scheduled_lock_wait_is_bounded_and_other_blocks_propagate(tmp_path, monkeypatch, exception, waits):
+    delayed = []
+
+    def blocked(profile):
+        raise exception("blocked")
+
+    monkeypatch.setattr(mirror, "sync", blocked)
+    monkeypatch.setattr(maintenance.time, "sleep", delayed.append)
+    with pytest.raises(exception):
+        maintenance.scheduled(dict(spool=str(tmp_path)))
+    assert delayed == [30] * waits
+
+
+def test_new_journal_accepts_published_deletes():
+    statements = []
+    mirror.delta.install_source(SimpleNamespace(execute=statements.append), {})
+    assert "ALTER TABLE ah_mirror.dirty REPLICA IDENTITY FULL" in statements[0]

@@ -142,6 +142,9 @@ def install_source(q, keys):
         """CREATE SCHEMA IF NOT EXISTS ah_mirror;
       REVOKE ALL ON SCHEMA ah_mirror FROM PUBLIC;
       CREATE TABLE ah_mirror.dirty (x xid8 NOT NULL, rel oid NOT NULL, k jsonb);
+      -- FOR ALL TABLES publications include the journal. Acknowledgement
+      -- deletes must be legal even though duplicate keys/events are valid.
+      ALTER TABLE ah_mirror.dirty REPLICA IDENTITY FULL;
       CREATE INDEX dirty_rel ON ah_mirror.dirty(rel);
       REVOKE ALL ON ah_mirror.dirty FROM PUBLIC"""
     )

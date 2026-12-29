@@ -770,7 +770,8 @@ class DatabaseOperationsMixin:
                             if getattr(self, "sort_bulk_conflict_keys", False):
                                 select_order = f" ORDER BY {conflict_col_str}"
                             unchanged_guard = ""
-                            if getattr(self, "skip_unchanged_upserts", False):
+                            if (getattr(self, "skip_unchanged_upserts", False)
+                                    or getattr(target, "skip_unchanged_upserts", False) is True):
                                 comparison_columns = [
                                     col for col in update_columns if col != timestamp_column
                                 ]

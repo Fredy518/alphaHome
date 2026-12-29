@@ -633,6 +633,29 @@ def test_check_fcf_vendor_divergence_is_reported_but_never_an_anomaly():
     assert result["fcf.caliber"].severity == aq.INFO
 
 
+def test_fcf_reviews_require_exact_version_amount_and_primary_report(monkeypatch):
+    reviewed = dict(ts_code="600000.SH", report_period="2026-06-30", valid_from="2026-08-26",
+                    source_version_hash="reviewed", capex_cash_ytd="-12.3400", raw_match=True)
+    monkeypatch.setattr(aq, "_reviewed_capex", lambda: {aq._capex_key(reviewed): "same_amount"})
+    for changes in ({}, {"source_version_hash": "revised"}, {"raw_match": False},
+                    {"capex_cash_ytd": "-12.33"}, {"valid_from": "2026-08-27"}):
+        report = _fcf_db((1000, 0, 0, 1, 10, 5, 800, 0), samples=[dict(reviewed, **changes)])
+        sign = by_id(aq.check_fcf(report, AS_OF, 1))["fcf.capex_sign"]
+        assert sign.is_anomaly == bool(changes)
+        assert sign.metrics["capex_negative"] == 1
+        assert sign.metrics["reviewed_source_matches"] == int(not changes)
+
+
+def test_fcf_sample_limit_does_not_limit_detection(monkeypatch):
+    reviewed = dict(ts_code="foo", report_period="2026-03-31", valid_from="2026-04-28",
+                    source_version_hash="a", capex_cash_ytd="-100", raw_match=True)
+    monkeypatch.setattr(aq, "_reviewed_capex", lambda: {aq._capex_key(reviewed): "not_available"})
+    report = _fcf_db((1000, 0, 0, 3, 10, 5, 800, 0), samples=[reviewed, {"ts_code":"b"}, {"ts_code":"c"}])
+    sign = by_id(aq.check_fcf(report, AS_OF, 1))["fcf.capex_sign"]
+    assert sign.metrics["unreviewed_or_changed"] == 2
+    assert sign.samples == [{"ts_code":"b"}]
+
+
 # --------------------------------------------------------------------------- report and CLI
 
 

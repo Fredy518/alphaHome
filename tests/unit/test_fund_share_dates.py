@@ -125,11 +125,12 @@ async def test_only_terminated_fund_can_omit_unreported_trailing_size(monkeypatc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("later_state", ["absent", "observed", "same_batch", "missing_report"])
-async def test_liquidation_before_delisting_is_independent_of_batch_end(monkeypatch, later_state):
+@pytest.mark.parametrize("due_date", ["20261119", "20261127"])
+async def test_liquidation_before_delisting_is_independent_of_batch_end(monkeypatch, later_state, due_date):
     task = object.__new__(task_module.TushareFundShareTask)
     task.logger = Mock()
     task.db = AsyncMock()
-    task.db.fetch.return_value = [{"ts_code": "159528.SZ", "due_date": pd.Timestamp("20261119"),
+    task.db.fetch.return_value = [{"ts_code": "159528.SZ", "due_date": pd.Timestamp(due_date),
                                   "delist_date": pd.Timestamp("20261130")}]
     source = frame([("159528.SZ", "20261127", 732.08)])
     daily = (ref.normalize_share_rows(frame([("159528.SZ", "20261130", 700)]))
@@ -149,6 +150,13 @@ async def test_liquidation_before_delisting_is_independent_of_batch_end(monkeypa
     if later_state != "absent":
         with pytest.raises(ValueError, match="reference_gap"):
             await task.fetch_batch(params)
+    elif due_date == "20261127":
+        result = await task.fetch_batch(params)
+        assert list(result.fd_share) == [Decimal("732.08")]
+        assert result.attrs["unverified_termination_rows"] == [
+            {"ts_code": "159528.SZ", "trade_date": "2026-11-27", "fd_share": "732.08"}
+        ]
+        assert "due_date <= $2" in task.db.fetch.call_args.args[0]
     else:
         assert (await task.fetch_batch(params)).empty
     assert "delist_date <= CURRENT_DATE" in task.db.fetch.call_args.args[0]

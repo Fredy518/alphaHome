@@ -65,6 +65,7 @@ class TushareAPI:
         "stock_basic": 200,  # 股票基本信息 (示例值)
         "trade_cal": 100,  # 交易日历 (示例值)
         "index_weight": 500,  # 指数成分和权重 (明确设为每分钟500次)
+        "ts_member": 300,  # Large cross-sections require one history request per board.
         "eco_cal": 20,  # 财经日历 (每分钟最多20次)
         # ... 其他API ...
     }
