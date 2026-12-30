@@ -260,6 +260,26 @@ def verify_reporting(root, cutoff, folder, action, *, quality_fn=quality):
         if action == "settle"
         else dict(status="09:05 独立计算")
     )
+    try:
+        with snapshot() as q:
+            on_day = single(
+                q, "select max(facts_as_of) from fund_pool_on.etf_usable_pool_batch"
+            )
+            off_day = single(
+                q,
+                "select max(snapshot_date) from fund_pool_off.pool_membership_current",
+            )
+        report["pool"].update(on_latest=str(on_day), off_latest=str(off_day))
+        if action != "settle":
+            report["pool"].update(day=f"场内 {on_day} / 场外 {off_day}")
+        elif (
+            on_day != cutoff
+            or off_day != cutoff
+            or report["pool"].get("day") != str(cutoff)
+        ):
+            report["pool"].update(status="cutoff_mismatch")
+    except Exception as error:
+        report["pool"].update(status="unverified", error=type(error).__name__)
     report["quality"] = summary
     report["caption"] = {
         "report": "开盘前可用性",
@@ -267,6 +287,12 @@ def verify_reporting(root, cutoff, folder, action, *, quality_fn=quality):
         "rehearsal": "隔离验收示例",
     }.get(action, "只读核验")
     report["status"] = receipt_status(report)
+    if (
+        action == "settle"
+        and report["pool"]["status"] != "success"
+        and report["status"] == "passed"
+    ):
+        report["status"] = "partial"
     report["finished"] = now()
     save(folder / "report.json", report)
     (folder / "index.html").write_text(report_page(report), encoding="utf8")

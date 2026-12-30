@@ -139,8 +139,6 @@ def publish(
         or day > observed.date().isoformat()
     ):
         raise ValueError("invalid_observation_time")
-    if not inputs or not formula:
-        raise ValueError("unbound_release")
     if (
         not checks
         or not all(x is True for x in checks.values())
@@ -153,6 +151,8 @@ def publish(
             status="blocked",
             failed=[k for k, v in checks.items() if v is not True],
         )
+    if not inputs or not formula:
+        raise ValueError("unbound_release")
     payload = dict(
         group=group, period=day, products=products, inputs=inputs, formula=formula
     )

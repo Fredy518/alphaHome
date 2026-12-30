@@ -43,6 +43,11 @@ JOBS = {
     ),
     "AlphaHome-KenFrench-P0-Monthly": ("kenfrench_p0.py", "French 美国基线"),
     "AlphaHome-Overseas-Laptop": ("alphahome.overseas", "海外扩展本机"),
+    "AlphaHome-Governance-early": ("launch.py", "清晨基金基础数据补缺"),
+    "AlphaHome-Governance-repair": ("launch.py", "基金晚到复查"),
+    "AlphaHome-Governance-report": ("launch.py", "只读晨报"),
+    "AlphaHome-Governance-heartbeat": ("launch.py", "晨报时效独立核对"),
+    "AlphaHome-Governance-settle": ("launch.py", "只读日间复验"),
     "AlphaHome-NAS-Mirror": ("run_nas_mirror.ps1", "镜像，仅列出"),
     "ResearchHub-AlphaDB-Observation-*": ("ob_observe.py", "限时观察，不算常设覆盖"),
 }

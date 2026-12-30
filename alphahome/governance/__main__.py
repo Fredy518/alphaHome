@@ -27,6 +27,20 @@ def main(argv=None):
     p = cmd.add_parser("verify-plan")
     p.add_argument("file", type=Path)
     p = cmd.add_parser(
+        "lifecycle", help="classify evidence without triggering any updates"
+    )
+    p.add_argument("--evidence", type=Path, required=True)
+    p.add_argument("--catalog", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--prior", type=Path)
+    p = cmd.add_parser(
+        "observe",
+        help="verify real schedule evidence against the local trading calendar",
+    )
+    p.add_argument("--state", type=Path, required=True)
+    p.add_argument("--start", type=date.fromisoformat, required=True)
+    p.add_argument("--end", type=date.fromisoformat, required=True)
+    p = cmd.add_parser(
         "audit", help="local read-only governance run; never enrolls a schedule"
     )
     p.add_argument("--cutoff", type=date.fromisoformat, required=True)
@@ -51,7 +65,15 @@ def main(argv=None):
         )
         print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
         return 0 if result["status"] == "passed" else 2
-    if a.command == "replay":
+    if a.command == "lifecycle":
+        from .lifecycle import lifecycle
+
+        result = lifecycle(a.evidence, a.catalog, a.out, a.prior)
+    elif a.command == "observe":
+        from .lifecycle import observe_days
+
+        result = observe_days(a.state, a.start, a.end)
+    elif a.command == "replay":
         from .vault import load_release
 
         result = load_release(

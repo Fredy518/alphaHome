@@ -63,6 +63,22 @@ def test_immutable_revisions_and_no_implicit_fallback(tmp_path):
     assert load_release(tmp_path, "p")["version"] == first["version"]
 
 
+def test_missing_editions_before_first_observation_are_blocked(tmp_path):
+    result = publish(
+        tmp_path,
+        "french",
+        DAY,
+        {},
+        {"available": False},
+        run_id="test",
+        inputs={},
+        formula="v1",
+        asof=STAMP,
+    )
+    assert result["status"] == "blocked" and result["failed"] == ["available"]
+    assert not (tmp_path / "released" / "french" / "history.json").exists()
+
+
 def test_damaged_archive_no_reuse(tmp_path):
     release(tmp_path, 1)
     p = load_release(tmp_path, "p")["products"]["panel"]
