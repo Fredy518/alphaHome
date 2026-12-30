@@ -15,8 +15,8 @@ from . import fund_intake, nav
 from .verification import single
 
 SUPPORTED = {
-    "early": "fund_base",
-    "repair": "fund_base",
+    "early": "preopen",
+    "repair": "preopen",
     "report": "morning",
     "heartbeat": "watchdog",
     "settle": "morning",
@@ -44,6 +44,10 @@ SUCCESS = ("published", "unchanged")
 
 def receipt_status(report):
     rows = report["results"]
+    if report.get("quality", {}).get("hard_anomalies", 0) and all(
+        r["status"] in SUCCESS for r in rows.values()
+    ):
+        return "error"
     if set(rows) != set(LABELS) or any(
         x.get("status") == "error" for x in rows.values()
     ):
@@ -97,11 +101,76 @@ def has_data(q, table, cutoff):
     )
 
 
+def recover_pending(root, group):
+    """Compare a lost commit acknowledgement against a fresh read only connection.
+
+    Never execute the old plan here. A later mutation is a conflict to inspect.
+    """
+    from .vault import get
+    from .local import fingerprint
+    from datetime import date
+
+    for receipt in (root / "receipts").glob("*.json"):
+        pending = read(receipt)
+        if pending["state"] != "pending":
+            continue
+        if pending["plan"] != receipt.stem:
+            raise ValueError("unidentified_receipt")
+        plan = get(root, pending["plan"])
+        day = date.fromisoformat(plan["day"])
+        with snapshot(timeout=90) as q:
+            if group:
+                if (
+                    set(plan["groups"]) != set(group)
+                    or fund_intake.identity(q) != plan["target"]
+                ):
+                    raise ValueError("unknown_partition")
+                if not all(
+                    fingerprint(fund_intake.baseline(q, t, day))
+                    == plan["groups"][t]["candidate"]
+                    for t in group
+                ):
+                    raise ValueError("uncertain_commit")
+            else:
+                if nav.identity(q) != plan["target"]:
+                    raise ValueError("unknown_target")
+                expected = fingerprint(
+                    {
+                        **get(root, plan["before"]),
+                        **{r[0]: r for r in get(root, plan["additions"])},
+                    }
+                )
+                if (
+                    expected != pending["expected_hash"]
+                    or fingerprint(nav.stored(q, day)) != expected
+                ):
+                    raise ValueError("uncertain_commit")
+        save(
+            receipt,
+            dict(
+                state="verified",
+                status="recovered_by_readback",
+                day=day,
+                plan=pending["plan"],
+                pending=pending,
+                checked=now(),
+            ),
+        )
+
+
 def write_early(root, cutoff, action, plan, folder):
     """Use only the four explicit additive tasks. Meta and periodic tasks remain at 09:05."""
     verify_plan(plan)
-    if plan["profile"] != "fund_base" or plan["cutoff"] != str(cutoff):
+    if plan["profile"] != "preopen" or plan["cutoff"] != str(cutoff):
         raise ValueError("invalid_fund_scope")
+    probes = [u for u in plan["units"] if u["name"] == "halt_check"]
+    if (
+        len(probes) != 1
+        or probes[0].get("source") != "tinysoft.127"
+        or probes[0].get("max_symbols") != 64
+        or probes[0]["mode"] != "read_only"
+    ):
+        raise ValueError("preopen_probe_changed")
     names = {n for u in plan["units"] for n in u["tasks"]}
     allowed = {"tushare_" + n for n in fund_intake.COLUMNS} | {"tushare_fund_nav"}
     if names != allowed:
@@ -114,6 +183,7 @@ def write_early(root, cutoff, action, plan, folder):
     ]:
         try:
             runtime_guard(now(), action)
+            recover_pending(root / "intake" / key, group)
             if group:
                 with snapshot() as q:
                     completed = all(has_data(q, k, cutoff) for k in group)
@@ -161,6 +231,14 @@ def write_early(root, cutoff, action, plan, folder):
             result[key] = dict(state="blocked", error=type(exc).__name__)
         finally:
             save(folder / "fund.json", result)
+    from .exceptions import capture_halts
+
+    try:
+        runtime_guard(now(), action)
+        result["halts"] = capture_halts(root, cutoff)
+    except Exception as exc:
+        result["halts"] = dict(state="blocked", error=type(exc).__name__)
+    save(folder / "halts.json", result["halts"])
     return result
 
 
@@ -195,6 +273,10 @@ def report_page(report):
         desc = ", ".join(r.get("failed", [])) or r.get("error", "")
         if good:
             desc = " · ".join(f"{k} {n:,}" for k, n in r.get("counts", {}).items())
+        if r.get("halt_count") is not None:
+            desc += f" · 停牌核对 {r['halt_count']} 只，未解释 {len(r.get('unexplained', []))} 只"
+        if r.get("missing_count"):
+            desc += f" · 待查 {r['missing_count']:,} 只"
         note = " · ".join(
             str(x)
             for x in [
@@ -208,6 +290,20 @@ def report_page(report):
             f'<td class="{"ok" if good else "fail"}">{title}</td><td>{esc(note or "—")}</td><td>{esc(desc)}</td></tr>'
         )
     quality = report.get("quality", {})
+    appendix = []
+    for key, r in report["results"].items():
+        if r.get("release"):
+            appendix.append(
+                f"<li>{esc(LABELS[key])} <code>{esc(r['release'])}</code></li>"
+            )
+    gaps = []
+    for key in ("nav", "shares", "index", "equity"):
+        item = report["results"].get(key, {})
+        pending = item.get("members") or []
+        if pending:
+            gaps.append(
+                f"<details><summary>{esc(LABELS[key])} · {len(pending)} 项待核</summary><p>{esc('　'.join(pending))}</p></details>"
+            )
     return f"""<!doctype html><html lang="zh"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AlphaDB · 研究可用性</title><style>
@@ -222,6 +318,9 @@ def report_page(report):
     <br>基金池 {esc(report["pool"].get("status"))}　{esc(report["pool"].get("day", "09:05 单独启动"))}</p>
     <div style="overflow:auto"><table><thead><tr><th>数据组</th><th>查询截止</th><th>验收</th><th>实际期或上次通过</th><th>记录数或阻断原因</th></tr></thead>
     <tbody>{"".join(lines)}</tbody></table></div>
+    {''.join(gaps)}
+    <details><summary>查询版本与回执</summary><p>{esc(report.get("run",""))}</p><ul style="overflow-wrap:anywhere">{''.join(appendix)}</ul></details>
+    <p>清晨缺项在 09:05 基金池专项和原有采集后，于 11:32 复验。披露滞后与定期开放只作排查线索，未核实的产品不视为已到。</p>
     <p>范围限于本次列出的投影。历史公开日重建不证明系统在当时已收到数据。宏观与海外按已接收版本展示，尚未发布的统计期不自动补值。未迁移的直接查询不获得版本保证。</p>
     <p>硬异常 {esc(", ".join(quality.get("hard_check_ids", [])) or "无")}　提醒 {esc(", ".join(quality.get("warning_check_ids", [])) or "无")}</p></html>"""
 
@@ -231,6 +330,8 @@ def verify_reporting(root, cutoff, folder, action, *, quality_fn=quality):
         findings = quality_fn(cutoff)
         save(folder / "quality.json", findings)
         summary = findings["summary"]
+        if bool(summary.get("hard_anomalies")) != bool(summary["hard_check_ids"]):
+            raise ValueError("missing_hard_check_details")
     except Exception as exc:
         summary = dict(
             checks=0,
@@ -261,6 +362,19 @@ def verify_reporting(root, cutoff, folder, action, *, quality_fn=quality):
                 item["data_period"] = str(period)
             if name in ("shares", "nav"):
                 item["missing_count"] = details["missing_count"]
+                item["members"] = [
+                    f"{m['code']} {m['name'] or ''}（{m['reason']}）"
+                    for m in details.get("triage", [])
+                ] or details["missing"]
+            if name == "index":
+                item.update(missing_count=details["missing"], members=details["codes"])
+            if name == "equity" and "halts" in details:
+                halts = details["halts"]
+                item.update(
+                    halt_count=len(halts["missing"]),
+                    members=halts["unexplained"],
+                    unexplained=halts["unexplained"],
+                )
     report["pool"] = (
         production_receipts(now().date())
         if action == "settle"
@@ -310,9 +424,12 @@ def monitor(root, day):
     if not path.exists():
         return dict(health="missing")
     r = read(path)
+    from .local import TZ
+
     captured = datetime.fromisoformat(r["finished"])
-    if captured.date() != day or captured.tzinfo is None:
+    if captured.tzinfo is None or captured.astimezone(TZ).date() != day:
         return dict(health="wrong_day")
+    captured = captured.astimezone(TZ)
     return dict(
         health="on_time" if captured.time() <= time(8, 30) else "late",
         status=r["status"],
@@ -347,9 +464,11 @@ def run(root, action, *, armed=False):
                 if action in ("early", "repair"):
                     result = write_early(root, cutoff, action, plan, folder)
                     receipt.update(
-                        state="partial"
-                        if any(x["state"] == "blocked" for x in result.values())
-                        else "completed",
+                        state=(
+                            "partial"
+                            if any(x["state"] == "blocked" for x in result.values())
+                            else "completed"
+                        ),
                         results=result,
                     )
                 elif action == "heartbeat":

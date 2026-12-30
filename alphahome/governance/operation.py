@@ -19,7 +19,11 @@ def source_id(project):
         "scripts/production/data_updaters",
         "scripts/governance",
     ]
-    files = [project / "pyproject.toml", project / "uv.lock"]
+    files = [
+        project / "pyproject.toml",
+        project / "uv.lock",
+        project / "scripts/analysis/tinysoft_cashflow48_probe.py",
+    ]
     for rel in roots:
         for file in (project / rel).rglob("*"):
             if (
@@ -39,9 +43,9 @@ def source_id(project):
                 files.append(file)
     return fingerprint(
         {
-            x.relative_to(project).as_posix(): hashlib.sha256(
-                x.read_bytes()
-            ).hexdigest()
+            x.relative_to(project)
+            .as_posix(): hashlib.sha256(x.read_bytes())
+            .hexdigest()
             for x in sorted(files)
         }
     )

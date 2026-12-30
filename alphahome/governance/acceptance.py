@@ -230,7 +230,15 @@ def quality_dependencies(summary):
             )
         ):
             names = ["financial", "pg"]
-        elif item.startswith(("scope.", "blocktrade.", "nan.features.")):
+        elif item.startswith(
+            (
+                "scope.",
+                "blocktrade.",
+                "nan.features.",
+                "watermark.stock_blocktrade",
+                "watermark.tinysoft_scope_input",
+            )
+        ):
             names = ["crosscheck"]
         elif item.startswith(("daily.", "nan.rawdata.", "watermark.stock_daily")):
             names = ["equity", "crosscheck"]
@@ -314,6 +322,11 @@ def evaluate(
             observed = now()
             with snapshot(timeout=120) as q:
                 parts, checks, details = tests[name](q, vault, cutoff)
+                if name == "equity":
+                    from .exceptions import check_halts
+
+                    audit, details["halts"] = check_halts(q, root, cutoff)
+                    checks.update(audit)
                 if name == "financial":
                     case = revision_case(q)
                     checks["event_replay"] = all(r["ok"] for r in case.values())
@@ -321,7 +334,7 @@ def evaluate(
             for reason in blockers.get(name, []) + blockers.get("*", []):
                 checks["quality." + reason] = False
             for dep in {"crosscheck": ["equity"], "pg": ["financial"]}.get(name, []):
-                if dep in results and results[dep]["status"] not in (
+                if dep not in results or results[dep]["status"] not in (
                     "published",
                     "unchanged",
                 ):
@@ -370,9 +383,11 @@ def evaluate(
             )
         save(run / "report.json", report)
     report.update(
-        status="passed"
-        if all(r["status"] in ("published", "unchanged") for r in results.values())
-        else "partial",
+        status=(
+            "passed"
+            if all(r["status"] in ("published", "unchanged") for r in results.values())
+            else "partial"
+        ),
         finished=now(),
     )
     save(run / "report.json", report)

@@ -500,6 +500,18 @@
       "timeout_seconds": 1800,
       "retries": 0
     },
+    "halt_check": {
+      "handler": "audit",
+      "mode": "read_only",
+      "tasks": [],
+      "requires": [],
+      "source": "tinysoft.127",
+      "max_symbols": 64,
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 120,
+      "retries": 0
+    },
     "checks": {
       "handler": "audit",
       "mode": "read_only",
@@ -547,7 +559,7 @@
     ],
     "preopen": [
       "fund_early",
-      "checks"
+      "halt_check"
     ],
     "morning": [
       "checks"

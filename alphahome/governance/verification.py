@@ -181,7 +181,13 @@ def verify_index(q, root, day):
     return (
         parts,
         checks,
-        dict(count=n, median=med, missing=len(missing), examples=missing[:10]),
+        dict(
+            count=n,
+            median=med,
+            missing=len(missing),
+            examples=missing[:10],
+            codes=missing,
+        ),
     )
 
 
@@ -242,6 +248,19 @@ def fund_health(q, day, kind, *, deep=True):
 def verify_fund(q, root, day, kind):
     parts, checks = collect(q, root, [(kind, day, None)])
     info = fund_health(q, day, kind)
+    if kind == "nav":
+        from .exceptions import classify_funds
+
+        info["triage"] = classify_funds(q, day, info["missing"])
+        checks["announcement_dates"] = (
+            single(
+                q,
+                """select count(*) from tushare.fund_nav
+            where nav_date=%s and (ann_date is null or ann_date<nav_date or ann_date>current_date)""",
+                (day,),
+            )
+            == 0
+        )
     checks.update(
         values=info["invalid"] == 0,
         stable_members=not info["missing_count"],
