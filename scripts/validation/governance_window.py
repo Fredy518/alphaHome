@@ -1,7 +1,7 @@
 """Local-only window accounting. It never imports a collection runner or changes business data."""
 
 from __future__ import annotations
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from html import escape
 import argparse, os, sys
@@ -130,7 +130,9 @@ def summary(scores, cohort, macros):
 
 
 def render(report):
-    esc = lambda value: escape(str(value))
+    def esc(value):
+        return escape(str(value))
+
     stats = report["totals"]
 
     def metric(data):

@@ -1,9 +1,11 @@
 # 生产入口与维护权威
 
-v1.3.0 的干净源码注册 252 个任务，包括 233 个采集、16 个 PIT、2 个因子和 1 个沿用 `processor` 标签的映射任务。Features 另有 46 个注册配方。这里的[机器可读清单](entrypoint-inventory.json)按发布源码生成。仅在对应干净检出中运行 `python scripts/generate_entrypoint_inventory.py --output docs/architecture/entrypoint-inventory.json` 更新它。工作区实测、字段字典、定时任务和差异另见[运行管理复盘](operating-model-1.3.md)。注册或 GUI 可选不表示已定时执行。
+v1.4.0 的干净源码注册 256 个任务，包括 237 个采集、16 个 PIT、2 个因子和 1 个沿用 `processor` 标签的映射任务。Features 另有 46 个注册配方。[机器可读清单](entrypoint-inventory.json)按发布源码生成。仅在对应干净检出中运行 `python scripts/generate_entrypoint_inventory.py --output docs/architecture/entrypoint-inventory.json` 更新它。历史对照见 [1.3 发布后复盘](operating-model-1.3.md)。注册或 GUI 可选不表示已定时执行。
 
 | 领域 | 正式入口 | 契约与写入范围 |
 |---|---|---|
+| 治理与晨报 | [操作说明](governance-1.4.md) · `python -m alphahome.governance` | 盘点、预览、复验与历史回放。正式写入仅由绑定后的独立入口按范围触发 |
+| 两融与基金申报 | [四项采集与质量门槛](../tasks/tushare_margin_funds.md) | 独立触发与收件回执，校验和写入分开运行 |
 | 笔记本海外数据 1.3 | [使用及治理](overseas-1.3.md) · `python -m alphahome.overseas` | 默认只读。按组预览与发布，写入 overseas_local 或 jkp_personal，不加入双机观察，不变更原有源表 |
 | Kenneth French | [月更与版本回放](kenfrench-p0.md) · `scripts/production/kenfrench_p0.py` | 独立计划任务，14 个官方文件整批校验，写入 kenfrench。默认预览，`--verify` 按版本只读复验 |
 | 采集 | `scripts/production/data_updaters/tushare/data_collection_smart_update_production.py` | 统一工厂，所有选中输入默认必需；optional 必须明确声明；`--dry-run` 只发现任务 |

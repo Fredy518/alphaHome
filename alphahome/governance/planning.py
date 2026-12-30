@@ -36,6 +36,23 @@ def identifiers(identifier):
     return identifier
 
 
+def selection(product):
+    """Use one business clock and series filter in examples, scans and cutoffs."""
+    column = '"' + identifiers(product["date"]) + '"'
+    table = product["table"]
+    if table in (
+        "tushare.fina_income",
+        "tushare.fina_balancesheet",
+        "tushare.fina_cashflow",
+    ):
+        return 'greatest("ann_date","f_ann_date")', ' AND "report_type" = 1'
+    if table == "tushare.others_calendar":
+        return column, " AND exchange = 'SSE'"
+    if table == "kenfrench.us_bill_monthly_return":
+        return column, " AND series_id = 'RF_1M'"
+    return column, ""
+
+
 def order(names, children):
     visiting = set()
     result = []
@@ -112,6 +129,7 @@ def validate(config, registry):
             prod["table"].count(".") != 1
             or not prod["fields"]
             or prod["date"] not in prod["fields"]
+            or len(prod["fields"]) != len(set(prod["fields"]))
         ):
             raise ValueError("invalid_product")
         for token in [*prod["table"].split("."), *prod["fields"]]:

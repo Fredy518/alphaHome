@@ -185,22 +185,11 @@ def write_early(root, cutoff, action, plan, folder):
             runtime_guard(now(), action)
             recover_pending(root / "intake" / key, group)
             if group:
-                with snapshot() as q:
-                    completed = all(has_data(q, k, cutoff) for k in group)
-                    if completed and action == "repair":
-                        from .verification import median_size, volume_floor
-
-                        completed = all(
-                            volume_floor(
-                                single(
-                                    q,
-                                    f"select count(*) from tushare.{k} where trade_date=%s",
-                                    (cutoff,),
-                                ),
-                                median_size(q, "tushare." + k, "trade_date", cutoff),
-                            )
-                            for k in group
-                        )
+                # A plausible row count cannot prove key completeness. A full
+                # vendor-key comparison remains due during the repair pass.
+                if action == "early":
+                    with snapshot() as q:
+                        completed = all(has_data(q, k, cutoff) for k in group)
                     if completed:
                         result[key] = {
                             "state": "existing_partition",
@@ -227,6 +216,8 @@ def write_early(root, cutoff, action, plan, folder):
                 else:
                     res = dict(plan=expected["plan"], state="no_new_keys")
                 result[key] = dict(**res, issues=expected["issues"])
+                if expected["issues"]["existing_different"]:
+                    result[key].update(state="blocked", error="existing_nav_differs")
         except Exception as exc:
             result[key] = dict(state="blocked", error=type(exc).__name__)
         finally:
@@ -263,7 +254,9 @@ def production_receipts(day):
 
 
 def report_page(report):
-    esc = lambda s: html.escape(str(s))
+    def esc(s):
+        return html.escape(str(s))
+
     lines = []
     for key in LABELS:
         r = report["results"].get(key, {})
@@ -271,6 +264,8 @@ def report_page(report):
         good = status in SUCCESS
         title = "通过" if good else "阻断" if status == "blocked" else "待核"
         desc = ", ".join(r.get("failed", [])) or r.get("error", "")
+        if "source_intake" in r.get("failed", []):
+            desc += " · " + str(r.get("intake_reason", "待复核来源"))
         if good:
             desc = " · ".join(f"{k} {n:,}" for k, n in r.get("counts", {}).items())
         if r.get("halt_count") is not None:
@@ -366,6 +361,8 @@ def verify_reporting(root, cutoff, folder, action, *, quality_fn=quality):
                     f"{m['code']} {m['name'] or ''}（{m['reason']}）"
                     for m in details.get("triage", [])
                 ] or details["missing"]
+            if "source_intake" in details:
+                item["intake_reason"] = details["source_intake"]
             if name == "index":
                 item.update(missing_count=details["missing"], members=details["codes"])
             if name == "equity" and "halts" in details:

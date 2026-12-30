@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
-from .planning import identifiers, configuration
+from .planning import identifiers, configuration, selection
 from .vault import pack
 
 
@@ -25,14 +25,8 @@ def read_product(q, name, lo, hi=None):
         if x["target"] == t and set(x["keys"]) <= set(cols)
     )
     fields = ", ".join(f'"{identifiers(c)}"' for c in cols)
-    col = identifiers(d["date"])
-    cond = f'"{col}" between %s and %s'
-    if name == "calendar":
-        cond += " and exchange='SSE'"
-    if name == "usbill":
-        cond += " and series_id='RF_1M'"
-    if name in ("income", "balance", "cash"):
-        cond = "greatest(ann_date,f_ann_date) between %s and %s and report_type=1"
+    col, predicate = selection(d)
+    cond = f"{col} between %s and %s{predicate}"
     q.execute(f"select {fields} from {schema}.{table} where {cond}", (lo, hi or lo))
     return cols, keys, q.fetchall()
 
@@ -199,7 +193,11 @@ def verify_etf(q, root, day):
         q,
         """select count(*) from tushare.fund_daily d left join
              tushare.fund_adjfactor a using(ts_code,trade_date)
-             where d.trade_date=%s and (d.close is null or d.close<=0 or a.adj_factor is null or a.adj_factor<=0)""",
+             where d.trade_date=%s and (num_nulls(d.open,d.high,d.low,d.close,d.volume,d.amount,a.adj_factor)>0
+               or d.low<=0 or d.open not between d.low and d.high
+               or d.close not between d.low and d.high or d.volume<0 or d.amount<0
+               or greatest(d.open,d.high,d.low,d.close,d.volume,d.amount,a.adj_factor)>='Infinity'::numeric
+               or a.adj_factor<=0)""",
         (day,),
     )
     checks.update(paired=bad == 0, recent_volume=volume_floor(n, med))

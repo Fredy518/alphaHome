@@ -105,8 +105,8 @@ def exclusive(root):
 
 def load_release(root, group, *, business_date=None, release=None):
     base = Path(root) / "released" / identifiers(group)
-    if not release:
-        state = read(base / "history.json")
+    state = read(base / "history.json")
+    if release is None:
         if business_date:
             stamp = date.fromisoformat(str(business_date)).isoformat()
             release = state["by_date"].get(stamp)
@@ -114,7 +114,28 @@ def load_release(root, group, *, business_date=None, release=None):
                 raise LookupError("requested_period_not_published")
         else:
             release = state["latest"]
+    # A crash can leave a fully written blob without a completed ledger update.
+    # An explicit hash may select an earlier published release, never a staged one.
+    period = next(
+        (
+            entry["period"]
+            for entry in state["versions"]
+            if entry["release"] == release and "rollback_from" not in entry
+        ),
+        None,
+    )
+    if not period:
+        raise LookupError("release_not_published")
     item = get(Path(root), release)
+    if (
+        item["period"] != period
+        or not item["checks"]
+        or not all(check is True for check in item["checks"].values())
+    ):
+        raise ValueError("release_not_verified")
+    content = {k: item[k] for k in ("group", "period", "products", "inputs", "formula")}
+    if item["version"] != fingerprint(content):
+        raise ValueError("version_mismatch")
     if item["group"] != group or (
         business_date and item["period"] != str(business_date)
     ):
@@ -153,6 +174,8 @@ def publish(
         )
     if not inputs or not formula:
         raise ValueError("unbound_release")
+    if observed > now():
+        raise ValueError("future_observation")
     payload = dict(
         group=group, period=day, products=products, inputs=inputs, formula=formula
     )

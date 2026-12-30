@@ -7,7 +7,7 @@ from decimal import Decimal
 import uuid
 from . import verification as v
 from .local import snapshot, save, now, fingerprint
-from .planning import configuration, validate
+from .planning import configuration, validate, selection
 from .vault import pack, publish, load_release, unpack
 
 
@@ -199,10 +199,10 @@ def release_sql(q, root, group, release, product):
 def summary_task(q, root, day, name):
     cfg, _ = configuration()
     d = cfg["products"][name]
-    date_col = d["date"]
+    date_col, predicate = selection(d)
     tbl = d["table"]
     last = v.single(
-        q, f"select max({date_col}) from {tbl} where {date_col}<=%s", (day,)
+        q, f"select max({date_col}) from {tbl} where {date_col}<=%s{predicate}", (day,)
     )
     if last is None:
         return {}, dict(seen=False), {}
@@ -257,6 +257,46 @@ def factor_cutoff(day, scheduled_on=None):
     return FactorDatePolicy().automatic_cutoff(scheduled_on or day + timedelta(days=1))
 
 
+def intake_check(q, root, name, cutoff, scheduled_on):
+    """Keep a failed intake from being promoted by a later count-only check."""
+    from .local import read
+    from .vault import get
+    from .nav import stored
+
+    key = {"etf": "quotes", "shares": "shares", "nav": "nav"}[name]
+    folder = Path(root) / "attempts" / str(scheduled_on)
+    receipts = [
+        read(p)
+        for action in ("early", "repair")
+        for p in folder.glob(action + "_*/receipt.json")
+    ]
+    if not receipts:
+        return False, "no_intake"
+    event = max(receipts, key=lambda r: r["started"])
+    if event.get("cutoff") != str(cutoff) or event.get("state") not in (
+        "completed",
+        "partial",
+    ):
+        return False, "incomplete_intake"
+    part = event.get("results", {}).get(key, {})
+    if part.get("error") == "existing_nav_differs" and name == "nav":
+        storage = Path(root) / "intake" / "nav"
+        plan = get(storage, part["plan"])
+        if plan["day"] != str(cutoff):
+            return False, "wrong_nav_day"
+        source = get(storage, plan["pass_a"])
+        current = stored(q, cutoff)
+        if not all(
+            code in current and fingerprint(current[code]) == fingerprint(row)
+            for code, row in source.items()
+        ):
+            return False, "existing_nav_differs"
+        return True, "source_reconciled"
+    if part.get("state") not in ("verified", "no_new_keys"):
+        return False, "intake_not_verified"
+    return True, "verified"
+
+
 def evaluate(
     root,
     day,
@@ -270,6 +310,8 @@ def evaluate(
     """Run field-level verification without launching jobs, refreshing tables or contacting vendors."""
     if day > now().date():
         raise ValueError("future_cutoff")
+    if (Path(root) / "binding.json").exists() and source not in ("report", "settle"):
+        raise ValueError("audit_requires_separate_state")
     cfg, reg = configuration()
     validate(cfg, reg)
     run_id = "probe_" + uuid.uuid4().hex
@@ -322,6 +364,10 @@ def evaluate(
             observed = now()
             with snapshot(timeout=120) as q:
                 parts, checks, details = tests[name](q, vault, cutoff)
+                if scheduled_on and name in ("etf", "nav", "shares"):
+                    checks["source_intake"], details["source_intake"] = intake_check(
+                        q, root, name, cutoff, scheduled_on
+                    )
                 if name == "equity":
                     from .exceptions import check_halts
 

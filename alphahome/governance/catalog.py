@@ -2,7 +2,7 @@
 
 from collections import Counter
 from pathlib import Path
-from .planning import configuration, validate, identifiers
+from .planning import configuration, validate, identifiers, selection
 from .local import read, records, save, fingerprint, canonical
 
 
@@ -49,7 +49,8 @@ def checked_product(d, reg, assets, semantics):
         ):
             raise ValueError(f"semantics_missing:{name}.{c}")
     fields = ", ".join(f'"{identifiers(c)}"' for c in d["fields"])
-    return keys, f'SELECT {fields} FROM {name} WHERE "{d["date"]}" = %s'
+    clock, predicate = selection(d)
+    return keys, f"SELECT {fields} FROM {name} WHERE {clock} = %s{predicate}"
 
 
 def build(evidence, out):

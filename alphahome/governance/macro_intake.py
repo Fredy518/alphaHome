@@ -10,7 +10,7 @@ import psycopg2
 from psycopg2.extras import execute_values
 from .local import now, save, read, local_target, snapshot, fingerprint
 from .planning import resolve, verify_plan
-from .vault import put, get, exclusive
+from .vault import put, exclusive
 
 BOND = "akshare_macro_bond_rate"
 DR = "tushare_macro_dr007"

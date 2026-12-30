@@ -29,7 +29,7 @@ def source_id(project):
             if (
                 file.is_file()
                 and file.suffix in {".py", ".sql", ".json", ".csv", ".yaml"}
-                and not set(file.parts)
+                and not set(file.relative_to(project).parts)
                 & {
                     "logs",
                     "__pycache__",

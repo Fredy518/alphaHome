@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import Counter, defaultdict
-from contextlib import closing
 import csv
 from datetime import datetime
 import importlib
@@ -44,10 +43,16 @@ JOBS = {
     "AlphaHome-KenFrench-P0-Monthly": ("kenfrench_p0.py", "French 美国基线"),
     "AlphaHome-Overseas-Laptop": ("alphahome.overseas", "海外扩展本机"),
     "AlphaHome-Governance-early": ("launch.py", "清晨基金补缺、停牌核对"),
-    "AlphaHome-Governance-macro": ("launch.py", "国债利率、DR007 和 CPI 复核补缺及利差视图"),
+    "AlphaHome-Governance-macro": (
+        "launch.py",
+        "国债利率、DR007 和 CPI 复核补缺及利差视图",
+    ),
     "AlphaHome-Governance-Admission": ("enable-macro.ps1", "一次性宏观准入预检"),
     "AlphaHome-Governance-Window": ("governance_window.py", "限时只读验收与报告"),
-    "AlphaHome-Governance-Review": ("governance_review.py", "按月只读复核目录与责任范围"),
+    "AlphaHome-Governance-Review": (
+        "governance_review.py",
+        "按月只读复核目录与责任范围",
+    ),
     "AlphaHome-Governance-repair": ("launch.py", "基金晚到复查、复用停牌证据"),
     "AlphaHome-Governance-report": ("launch.py", "只读晨报"),
     "AlphaHome-Governance-heartbeat": ("launch.py", "晨报时效独立核对"),
@@ -91,9 +96,11 @@ def inventory_windows():
         name = r["task"]
         expected, purpose = JOBS.get(
             name,
-            JOBS["ResearchHub-AlphaDB-Observation-*"]
-            if name.startswith("ResearchHub-")
-            else ("", "待登记"),
+            (
+                JOBS["ResearchHub-AlphaDB-Observation-*"]
+                if name.startswith("ResearchHub-")
+                else ("", "待登记")
+            ),
         )
         r.update(matched=bool(expected) and expected == r["action"], purpose=purpose)
     return sorted(rows, key=lambda r: r["task"])
@@ -109,6 +116,9 @@ def text(x):
 
 def write(path, records):
     if not records:
+        # Absence is a snapshot result too. Never reuse a prior Windows or
+        # overseas inventory just because this scan produced no rows.
+        path.write_text("", encoding="utf-8")
         return
     with path.open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(records[0]))
@@ -239,7 +249,7 @@ def type_status(declared, actual):
     return "review"
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument(
@@ -249,13 +259,13 @@ def main():
     parser.add_argument(
         "--observation", type=Path, help="local ob_periods.py, parsed as data"
     )
-    a = parser.parse_args()
+    a = parser.parse_args(argv)
     a.out.mkdir(exist_ok=True, parents=True)
     from scripts.generate_entrypoint_inventory import inventory
     from alphahome.common.task_system import UnifiedTaskFactory as Factory
     from alphahome.gui.services import daily_update_service as gui
     from alphahome.features import FeatureRegistry
-    from alphahome.overseas.warehouse import connect
+    from alphahome.governance.local import snapshot
 
     inv = inventory()
     current = Factory._task_registry
@@ -304,14 +314,24 @@ def main():
         raise ValueError("duplicate field rule")
     for i in items:
         owners[targets(i)].append(i["name"])
-    with closing(connect()) as db, db.cursor() as q:
-        db.rollback()
-        db.set_session(readonly=True, isolation_level="REPEATABLE READ")
+    unavailable = []
+    with snapshot(timeout=90) as q:
         shape, keys, upstream = db_shapes(q, owners)
-        q.execute("""select family,product,section,frequency,measure,first_date,last_date,rows,fields,nulls
-        from overseas_local.inventory union all
-        select family,product,section,frequency,measure,first_date,last_date,rows,fields,nulls
-        from jkp_personal.inventory order by 1,2,3""")
+        source_rows = []
+        for view in ("overseas_local.inventory", "jkp_personal.inventory"):
+            q.execute("select to_regclass(%s)", (view,))
+            if q.fetchone()[0] is None:
+                unavailable.append(view)
+                continue
+            q.execute("select has_table_privilege(%s, 'SELECT')", (view,))
+            if not q.fetchone()[0]:
+                unavailable.append(view)
+                continue
+            q.execute(
+                "select family,product,section,frequency,measure,first_date,"
+                f"last_date,rows,fields,nulls from {view} order by 1,2,3"
+            )
+            source_rows.extend(q.fetchall())
         ext = [
             dict(
                 zip(
@@ -330,7 +350,7 @@ def main():
                     r,
                 )
             )
-            for r in q
+            for r in sorted(source_rows, key=lambda row: row[:3])
         ]
     tasks = []
     fields = []
@@ -442,13 +462,19 @@ def main():
                     reason=p,
                     name=name,
                     target=obj,
-                    details=missing
-                    if p == "missing_columns"
-                    else type_diff
-                    if p == "review_types"
-                    else lineage
-                    if p in ("review_rawdata_route", "alternate_source")
-                    else "",
+                    details=(
+                        missing
+                        if p == "missing_columns"
+                        else (
+                            type_diff
+                            if p == "review_types"
+                            else (
+                                lineage
+                                if p in ("review_rawdata_route", "alternate_source")
+                                else ""
+                            )
+                        )
+                    ),
                 )
             )
     write(a.out / "tasks.csv", tasks)
@@ -486,10 +512,8 @@ def main():
         windows=len(win),
         enabled=sum(j["state"] != "Disabled" for j in win),
         unmatched_actions=[j["task"] for j in win if not j["matched"]],
-        failed_last=[
-            j["task"] for j in win if terminal_failure(j)
-        ],
-        not_yet_run=[j["task"] for j in win if j["code"]==0x41303],
+        failed_last=[j["task"] for j in win if terminal_failure(j)],
+        not_yet_run=[j["task"] for j in win if j["code"] == 0x41303],
         explicit_fetch_targets=sum(
             bool(t["registered_windows_writers"]) for t in fetch
         ),
@@ -501,6 +525,7 @@ def main():
         ],
         review=Counter(p["reason"] for p in exceptions),
         extension_sections=len(ext),
+        unavailable_inventories=unavailable,
         extension_products=len({(r["group"], r["product"]) for r in ext}),
         saved=docs["task_counts"],
         released=released["task_counts"] if released else None,

@@ -21,6 +21,15 @@ def main(argv=None):
     p.add_argument("--cutoff", type=date.fromisoformat, required=True)
     p.add_argument("--scheduled", action="store_true", help="preview Windows scope")
     p.add_argument("--out", type=Path)
+    p = cmd.add_parser(
+        "inventory",
+        help="collect a fresh read-only local baseline and build the catalog",
+    )
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--logs", type=Path)
+    p.add_argument("--windows", action="store_true")
+    p.add_argument("--observation", type=Path)
+    p.add_argument("--released", type=Path)
     p = cmd.add_parser("catalog", help="use existing P0 read-only evidence")
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -51,6 +60,31 @@ def main(argv=None):
     p.add_argument("--period", type=date.fromisoformat)
     p.add_argument("--release")
     a = parser.parse_args(argv)
+    if a.command in ("inventory", "audit") and (a.out / "binding.json").exists():
+        parser.error("choose a separate directory from the bound production state")
+    if a.command == "inventory":
+        from scripts.validation.operating_inventory import main as inventory
+        from .inventory import capture
+        from .coverage import scan
+        from .catalog import build
+        from .lifecycle import lifecycle
+
+        if a.out.exists() and (not a.out.is_dir() or any(a.out.iterdir())):
+            parser.error("inventory output must be new or empty")
+        args = ["--out", str(a.out / "inventory")]
+        if a.windows:
+            args.append("--windows")
+        for option in ("released", "observation"):
+            value = getattr(a, option)
+            if value is not None:
+                args.extend(["--" + option, str(value)])
+        inventory(args)
+        capture(a.out)
+        scan(a.out, a.logs or Path(__file__).resolve().parents[2] / "logs")
+        result = build(a.out, a.out / "catalog")
+        lifecycle(a.out, a.out / "catalog", a.out / "lifecycle")
+        print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
+        return 0
     if a.command == "audit":
         from .morning import verify_reporting
         from .local import now

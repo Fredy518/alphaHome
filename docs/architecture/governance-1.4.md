@@ -20,19 +20,44 @@
 
 ## 可复现入口
 
-从候选源代码目录和匹配的锁定环境运行。发布清单必须包含 scripts，不能只分发 wheel。以下日期只是示例。
+从完整源码目录和匹配的锁定环境运行。部署时须保留 scripts、docs、pyproject.toml 和 uv.lock。以下日期仅作演示。最初两条命令离线验证计划，其余命令按已有本机数据或验收回执执行。
 
 ```powershell
 python -m alphahome.governance plan preopen --cutoff 2026-12-30 --out plan.json
 python -m alphahome.governance verify-plan plan.json
-python -m alphahome.governance catalog --evidence $baseline --out $catalog
-python -m alphahome.governance lifecycle --evidence $baseline --catalog $catalog --out $review
+$base = Join-Path $HOME '.alphahome\governance'
+$baseline = Join-Path $base ("inventory-" + (Get-Date -Format yyyyMMdd-HHmmss))
+$rehearsal = Join-Path $base 'isolated-audit'
+python -m alphahome.governance inventory --out $baseline --windows
+python -m alphahome.governance catalog --evidence $baseline --out "$baseline\catalog"
+python -m alphahome.governance lifecycle --evidence $baseline --catalog "$baseline\catalog" --out "$baseline\lifecycle"
 python -m alphahome.governance audit --cutoff 2026-12-30 --out $rehearsal
-python -m alphahome.governance replay --vault $vault --group pg --period 2026-12-25
+python -m alphahome.governance replay --vault "$rehearsal\vault" --group pg --period 2026-12-25
+## 已绑定的晨报状态目录由本机维护者指定
 python -m alphahome.governance observe --state $state --start 2026-12-31 --end 2027-01-07
 ```
 
-`audit` 按本地当前保留数据重建核验，不改业务库。它会写本机演练目录。不要把演练目录作为正式排程目录。观察命令只接受已到日期，必须包含完整交易日历。用 `--prior` 指向旧的 lifecycle 输出复核结构变更。
+`inventory` 适用于已有 AlphaDB 和历史回执的本机环境。它读取 PostgreSQL 目录、业务表统计、特征检查点和任务回执，使用一个新的输出目录。默认不读取 Windows 任务。已有日志保存在别处时用 `--logs` 传入日志根目录。限时计划可通过 `--observation` 提供包含任务名的本地列表文件。输出的 `catalog/index.html` 可离线检索。缺少海外目录或相应读取权限时查看 `inventory/summary.json` 中的 `unavailable_inventories`。输出仅供本机使用。
+
+字典中的财务三表查询按 `greatest(ann_date, f_ann_date)` 和合并报表 `report_type = 1` 限定。日历只取 SSE，美国短债只取 RF_1M。查询指定日的可见事件与查询某日以前各报告期的最后版本需要不同的 SQL。公开日与系统收到时间分别核对。
+
+`audit` 按本地当前保留数据重建核验，不改业务库。演练目录与正式排程的绑定目录必须分开。未提供同日停牌证据、缺少历史批次或其他硬检查失败时，相关组会被阻断并返回非零状态。仅回放已发布的组和日期。观察命令只接受已到日期，必须包含完整交易日历。用 `--prior` 指向旧的 lifecycle 输出复核结构变更。
+
+## 绑定与预检
+
+先在独立源码副本中安装锁定环境，保留旧版本和原排程。日常配置仅支持本机 5432 端口的 alphadb 主库。绑定会记录运行身份、源码与数据库摘要，凭据仍由现有配置管理。以下示例只创建本机绑定和预览，既不注册任务也不采集。
+
+```powershell
+$root = (Get-Location).Path
+$runtime = Split-Path (Split-Path (Get-Command python).Source)
+$state = Join-Path $HOME '.alphahome\governance\morning-1.4'
+$launch = Join-Path $root 'scripts\governance\launch.py'
+$digest = (& "$runtime\Scripts\python.exe" -B -I -X utf8 $launch --state $state --bind | Select-Object -Last 1)
+if ($LASTEXITCODE -ne 0 -or $digest -notmatch '^[a-f0-9]{64}$') { throw 'Binding failed' }
+& .\scripts\governance\register.ps1 -Runtime $runtime -StateRoot $state -Binding $digest -Mode Preview
+```
+
+首次绑定后应保留摘要。已有绑定不能通过重复执行 `--bind` 覆盖。先排查并移交同范围的旧任务，确认只读演练、恢复测试和供应商权限满足要求，再使用 `-Mode Install`。宏观需单独的状态目录，在绑定和预演时指定 `--scope macro`，并在登记时指定 `-Scope macro`。若任何现有排程依赖旧代码，只升级源码不会替换它的绑定。
 
 ## 排程和恢复
 

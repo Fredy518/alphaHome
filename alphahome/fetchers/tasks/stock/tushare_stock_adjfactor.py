@@ -1,7 +1,6 @@
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List
 
-import pandas as pd
 
 from ...sources.tushare import TushareTask
 from ....common.task_system.task_decorator import task_register
