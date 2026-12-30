@@ -191,12 +191,19 @@ def owners_by_schedule(tasks, windows, activity):
         if x["matched"] == "True" and x["state"] != "Disabled"
     }
     funds = "AlphaHome-Fund-Pools-Daily"
+    from .planning import configuration
+    additive = set(configuration()[0]["nodes"]["fund_early"]["tasks"])
     result = []
     for task in tasks:
         name = task["name"]
         writers = list(filter(None, task["registered_windows_writers"].split("|")))
         original = bool(writers)
         temporary = task["temporary"] == "True"
+        if name in additive:
+            for action in ("early", "repair"):
+                job = "AlphaHome-Governance-" + action
+                if job in win and win[job].get("action") == "launch.py":
+                    writers.append(job + "/insert_missing")
         if name in (*COLLECTION_TASKS, *PERIODIC_COLLECTION_TASKS) and funds in win:
             writers.append(
                 funds + ("/weekend" if name in PERIODIC_COLLECTION_TASKS else "/daily")
