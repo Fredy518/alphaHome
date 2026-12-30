@@ -31,7 +31,7 @@ def key_catalog(q):
     # Inheritance/partitions, extension types, expression indexes and generated
     # columns use the original complete-snapshot path.
     q.execute(
-        """SELECT DISTINCT ON (c.oid) n.nspname||'.'||c.relname,c.oid,
+        f"""SELECT DISTINCT ON (c.oid) n.nspname||'.'||c.relname,c.oid,
         ARRAY(SELECT a.attname FROM unnest(i.indkey) WITH ORDINALITY k(id,pos)
              JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=k.id
              WHERE k.pos<=i.indnkeyatts ORDER BY k.pos)
@@ -39,6 +39,7 @@ def key_catalog(q):
         JOIN pg_index i ON i.indrelid=c.oid
         WHERE c.relkind='r' AND NOT c.relispartition AND NOT c.relhassubclass
           AND n.nspname !~ '^pg_' AND n.nspname NOT IN ('information_schema','ah_mirror','ah_queries')
+          {m.SOURCE_SCOPE}
           AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
           AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts<=16
           AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhrelid=c.oid)

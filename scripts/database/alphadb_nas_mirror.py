@@ -210,7 +210,8 @@ def connection(profile, side, *, writable=False):
         connect_timeout=8,
         application_name="alphahome_mirror",
         options="-c default_transaction_read_only=on -c lock_timeout=5000 "
-        "-c statement_timeout=14400000 -c timezone=Asia/Shanghai",
+        "-c statement_timeout=14400000 -c timezone=Asia/Shanghai"
+        + (" -c alphahome.mirror_source=on" if not target else ""),
     )
     try:
         c.set_session(readonly=True, isolation_level="REPEATABLE READ")
@@ -233,12 +234,22 @@ def connection(profile, side, *, writable=False):
         raise
 
 
+# Laptop-only data has independent, versioned storage. Keep every enrolled object
+# and everything on the target inside the existing schema and drift checks.
+SOURCE_SCOPE = """AND NOT (
+    coalesce(current_setting('alphahome.mirror_source',true),'')='on'
+    AND nspname IN ('overseas_local','jkp_personal')
+    AND coalesce(obj_description(n.oid,'pg_namespace'),'')='alphahome:laptop-only:v1'
+)"""
+
+
 def schema_signature(q):
     # DDL changes require review. Never replicate arbitrary DDL, roles or extension code.
     q.execute(
-        """WITH space AS (
-       SELECT oid,nspname FROM pg_namespace WHERE nspname !~ '^pg_'
+        f"""WITH space AS (
+       SELECT oid,nspname FROM pg_namespace n WHERE nspname !~ '^pg_'
         AND nspname NOT IN ('information_schema','ah_mirror','ah_queries')
+        {SOURCE_SCOPE}
     ), rel AS (
        SELECT c.oid,nspname||'.'||relname AS name,relkind,relispartition,relpartbound
        FROM pg_class c JOIN space s ON s.oid=c.relnamespace
@@ -268,12 +279,13 @@ def schema_signature(q):
 
 def tokens(q):
     q.execute(
-        """SELECT nspname||'.'||c.relname,c.relkind,c.oid,pg_relation_filenode(c.oid),
+        f"""SELECT nspname||'.'||c.relname,c.relkind,c.oid,pg_relation_filenode(c.oid),
                  COALESCE(s.n_tup_ins,0),COALESCE(s.n_tup_upd,0),COALESCE(s.n_tup_del,0)
                  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                  LEFT JOIN pg_stat_all_tables s ON s.relid=c.oid
                  WHERE c.relkind IN ('r','m') AND nspname !~ '^pg_'
                  AND nspname NOT IN ('information_schema','ah_mirror','ah_queries')
+                 {SOURCE_SCOPE}
                  ORDER BY 1"""
     )
     return {r[0]: list(r[1:]) for r in q.fetchall()}
@@ -281,10 +293,11 @@ def tokens(q):
 
 def sequences(q):
     q.execute(
-        """SELECT nspname||'.'||relname FROM pg_class c
+        f"""SELECT nspname||'.'||relname FROM pg_class c
                  JOIN pg_namespace n ON n.oid=c.relnamespace
                  WHERE c.relkind='S' AND nspname !~ '^pg_'
                  AND nspname NOT IN ('information_schema','ah_mirror','ah_queries')
+                 {SOURCE_SCOPE}
                  ORDER BY 1"""
     )
     result = {}

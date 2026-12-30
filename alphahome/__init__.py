@@ -5,4 +5,11 @@ alphahome 包初始化
 子模块请按需显式导入，例如：`import alphahome.gui` 或 `from alphahome import gui`。
 """
 
-__all__ = ["gui", "fetchers", "factors", "pit"]
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("alphahome")
+except PackageNotFoundError:
+    __version__ = "unknown"
+
+__all__ = ["gui", "fetchers", "factors", "pit", "overseas"]

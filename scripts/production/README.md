@@ -37,6 +37,10 @@ scripts/production/
 
 ## 数据采集更新
 
+海外扩展走 [AlphaHome 1.3 本机入口](../../docs/architecture/overseas-1.3.md)。`python -m alphahome.overseas` 查看版本和覆盖，[定时任务](register_overseas.ps1)独立检查到期组。
+
+Kenneth French 美国研究数据使用[独立的月更、回填与版本复验入口](../../docs/architecture/kenfrench-p0.md)。下列 Tushare 任务不负责这批数据。
+
 ```bash
 python scripts/production/data_updaters/tushare/data_collection_smart_update_production.py --workers 3
 python scripts/production/data_updaters/tushare/data_collection_smart_update_production.py --workers 3 --max_retries 5 --retry_delay 10

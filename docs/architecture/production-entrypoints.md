@@ -4,6 +4,8 @@
 
 | 领域 | 正式入口 | 契约与写入范围 |
 |---|---|---|
+| 笔记本海外数据 1.3 | [使用及治理](overseas-1.3.md) · `python -m alphahome.overseas` | 默认只读。按组预览与发布，写入 overseas_local 或 jkp_personal，不加入双机观察，不变更原有源表 |
+| Kenneth French | [月更与版本回放](kenfrench-p0.md) · `scripts/production/kenfrench_p0.py` | 独立计划任务，14 个官方文件整批校验，写入 kenfrench。默认预览，`--verify` 按版本只读复验 |
 | 采集 | `scripts/production/data_updaters/tushare/data_collection_smart_update_production.py` | 统一工厂，所有选中输入默认必需；optional 必须明确声明；`--dry-run` 只发现任务 |
 | PIT | `python -m alphahome.pit.pit_data_update_production`；原 scripts 路径是兼容门面 | `RunPlan`、依赖闭包、固定截止、预检哈希；只写 pit，正常执行不安装表/触发器 |
 | Factors | `python -m alphahome.factors` | P v2.0、[G v1.2](review-fixes-20261215.md)；自然周五、同日 P→G；只写 factors，不自动启动 PIT |
