@@ -50,9 +50,19 @@ const specs={
  {reason:'原因',name:'任务',target:'目标表',details:'细节'}]
 };
 const compact={tasks:'name target description kind gui registered_windows_writers temporary',fields:'target column meaning unit boundary actual_type type_status',schedule:'task purpose state trigger last code next',extensions:'product group section frequency measure from to rows',rawdata:'object parents columns',reviews:'reason name target details'};
+if(d.products){
+ Object.assign(specs.tasks[2],{plan:'计划名',policy:'接管状态',proof:'运行证据',sources:'计算输入',recent:'业务范围',observed:'最近入库记录',prior:'最近两次状态记录'});
+ compact.tasks='name target description kind plan policy temporary';
+ specs.products=['核心查询','SQL 供结构与样本核对。请按驱动参数传入日期，历史回放需另核对来源版本与可知时间。',{label:'用途',product:'标识',target:'对象',keys:'业务键',calendar:'日历',fields:'字段',producers:'任务',query:'样例 SQL',mode:'使用范围'}];
+ compact.products='label target keys calendar producers';
+ specs.objects=['全库对象','对象分类来自 PostgreSQL 目录与生产者登记。待核项不自动启用或删除。',{target:'对象',role:'归属类型',kind:'物理类别',owner:'责任入口',parents:'视图上游',signature:'定义摘要',columns:'列数',bytes:'容量（字节）'}];
+ compact.objects='target role owner columns bytes';
+ specs.tasks[1]='计划为候选归属。点击详情查看业务日期范围、上游依赖与回执。定时器不代表已验收。';
+}
 const labels={daily:'每日',non_workday:'非工作日',manual_only:'手工',True:'是',False:'否',fetch:'采集',factor:'因子',feature:'特征',processor:'处理',wider:'兼容扩宽',smaller_scale:'小数位减少',smaller_integer_capacity:'整数位减少',same:'一致',db_only:'未声明类型',shared_target:'共表',review_types:'字段类型',local_only:'仅本机',not_in_saved_inventory:'未列入清单',alternate_source:'备选来源',Ready:'就绪',Disabled:'禁用'};
 const display=v=>Object.hasOwn(labels,v)?labels[v]:v||'—';
-let tab='tasks',page=0,limit=50;
+Object.assign(labels,{candidate:'候选接管',specialist:'已有专项',review:'待核查',on_demand:'按需',periodic_review:'低频待核',catalog_only:'实库目录',registered:'已登记',view_route:'查询映射',independent_product:'独立产品',unregistered_review:'未登记待核'});
+let tab=d.products?'products':'tasks',page=0,limit=50;
 $('stamp').textContent='本机只读快照 · '+s.at.slice(0,19).replace('T',' ')+' · '+s.objects+' 个目标对象 · '+s.fields+' 个字段';
 $('flag').textContent=s.windows?'已启用 '+s.enabled+' 项 · 上次非零退出 '+s.failed_last.length+' 项':'未读取 Windows 调度';
 const txt=(tag,val)=>{const e=document.createElement(tag);e.textContent=val;return e};

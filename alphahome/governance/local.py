@@ -1,4 +1,5 @@
 """Local governance I/O. No connections are opened at import time."""
+
 from __future__ import annotations
 
 import csv
@@ -15,7 +16,14 @@ TZ = ZoneInfo("Asia/Shanghai")
 
 
 def canonical(obj):
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str, allow_nan=False)
+    return json.dumps(
+        obj,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+        allow_nan=False,
+    )
 
 
 def fingerprint(obj):
@@ -28,7 +36,11 @@ def save(path, obj):
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".pending-")
     try:
         with os.fdopen(fd, "w", encoding="utf8", newline="\n") as f:
-            f.write(json.dumps(obj, ensure_ascii=False, indent=2, default=str, allow_nan=False))
+            f.write(
+                json.dumps(
+                    obj, ensure_ascii=False, indent=2, default=str, allow_nan=False
+                )
+            )
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
@@ -53,11 +65,15 @@ def now():
 def local_target():
     from alphahome.common.config_manager import get_database_url
     from psycopg2.extensions import parse_dsn
+
     args = parse_dsn(get_database_url())
-    if (args.get("host") not in {"127.0.0.1", "::1", "localhost"}
-        or args.get("dbname") != "alphadb" or args.get("port") != "5432"
-        or any(k in args for k in ("service","hostaddr","options"))
-        or any(os.environ.get(k) for k in ("PGSERVICE","PGHOSTADDR","PGOPTIONS"))):
+    if (
+        args.get("host") not in {"127.0.0.1", "::1", "localhost"}
+        or args.get("dbname") != "alphadb"
+        or args.get("port") != "5432"
+        or any(k in args for k in ("service", "hostaddr", "options"))
+        or any(os.environ.get(k) for k in ("PGSERVICE", "PGHOSTADDR", "PGOPTIONS"))
+    ):
         raise RuntimeError("laptop_database_target_mismatch")
     return args
 
@@ -65,8 +81,11 @@ def local_target():
 @contextmanager
 def snapshot(*, timeout=30):
     import psycopg2
+
     args = local_target()
-    db = psycopg2.connect(**args, application_name="alphahome_governance_readonly", connect_timeout=8)
+    db = psycopg2.connect(
+        **args, application_name="alphahome_governance_readonly", connect_timeout=8
+    )
     try:
         db.set_session(readonly=True, isolation_level="REPEATABLE READ")
         with db.cursor() as q:

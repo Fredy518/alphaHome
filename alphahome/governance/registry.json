@@ -1,0 +1,3834 @@
+{
+  "akshare_fund_cf_em": {
+    "kind": "fetch",
+    "target": "akshare.fund_cf_em",
+    "keys": [
+      "fund_code",
+      "split_date",
+      "split_type",
+      "split_ratio"
+    ],
+    "date": "split_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_fund_fee_em": {
+    "kind": "fetch",
+    "target": "akshare.fund_fee_em",
+    "keys": [
+      "fund_code",
+      "indicator",
+      "row_no",
+      "snapshot_date"
+    ],
+    "date": "snapshot_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_fund_individual_detail_info_xq": {
+    "kind": "fetch",
+    "target": "akshare.fund_individual_detail_info_xq",
+    "keys": [
+      "fund_code",
+      "row_no",
+      "snapshot_date"
+    ],
+    "date": "snapshot_date",
+    "cadence": "manual_only",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_fund_overview_em": {
+    "kind": "fetch",
+    "target": "akshare.fund_overview_em",
+    "keys": [
+      "fund_code",
+      "snapshot_date"
+    ],
+    "date": "snapshot_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_fund_purchase_em": {
+    "kind": "fetch",
+    "target": "akshare.fund_purchase_limit",
+    "keys": [
+      "fund_code",
+      "snapshot_date"
+    ],
+    "date": "snapshot_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_index_csindex_all": {
+    "kind": "fetch",
+    "target": "akshare.index_csindex_all",
+    "keys": [
+      "index_code"
+    ],
+    "date": "publish_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_index_stock_cons_csindex": {
+    "kind": "fetch",
+    "target": "akshare.index_stock_cons_csindex",
+    "keys": [
+      "index_code",
+      "const_code",
+      "as_of_date"
+    ],
+    "date": "as_of_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_index_stock_cons_weight_csindex": {
+    "kind": "fetch",
+    "target": "akshare.index_stock_cons_weight_csindex",
+    "keys": [
+      "index_code",
+      "const_code",
+      "as_of_date"
+    ],
+    "date": "as_of_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_boj_rate": {
+    "kind": "fetch",
+    "target": "akshare.macro_boj_rate",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_bond_rate": {
+    "kind": "fetch",
+    "target": "akshare.macro_bond_rate",
+    "keys": [
+      "date",
+      "country",
+      "term"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_cci": {
+    "kind": "fetch",
+    "target": "akshare.macro_cci",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_china_market_margin_sh": {
+    "kind": "fetch",
+    "target": "akshare.macro_china_market_margin_sh",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_china_market_margin_sz": {
+    "kind": "fetch",
+    "target": "akshare.macro_china_market_margin_sz",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_china_rmb_fixing": {
+    "kind": "fetch",
+    "target": "akshare.macro_china_rmb_fixing",
+    "keys": [
+      "date",
+      "pair",
+      "metric"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_cn_cb_balance": {
+    "kind": "fetch",
+    "target": "akshare.macro_cn_cb_balance",
+    "keys": [
+      "date",
+      "item"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_core_pce": {
+    "kind": "fetch",
+    "target": "akshare.macro_core_pce",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_ecb_rate": {
+    "kind": "fetch",
+    "target": "akshare.macro_ecb_rate",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_fixed_asset_investment": {
+    "kind": "fetch",
+    "target": "akshare.macro_fixed_asset_investment",
+    "keys": [
+      "period_end_date"
+    ],
+    "date": "period_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_industrial_value_added": {
+    "kind": "fetch",
+    "target": "akshare.macro_industrial_value_added",
+    "keys": [
+      "period_end_date"
+    ],
+    "date": "period_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_lpr": {
+    "kind": "fetch",
+    "target": "akshare.macro_policy_rate",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_money_supply": {
+    "kind": "fetch",
+    "target": "akshare.macro_money_supply",
+    "keys": [
+      "month",
+      "aggregate",
+      "measure"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_repo_rate": {
+    "kind": "fetch",
+    "target": "akshare.macro_repo_rate",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_retail_sales": {
+    "kind": "fetch",
+    "target": "akshare.macro_retail_sales",
+    "keys": [
+      "period_end_date"
+    ],
+    "date": "period_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_ths_rmb_deposit": {
+    "kind": "fetch",
+    "target": "akshare.macro_ths_rmb_deposit",
+    "keys": [
+      "month_end_date"
+    ],
+    "date": "month_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_ths_rmb_loan": {
+    "kind": "fetch",
+    "target": "akshare.macro_ths_rmb_loan",
+    "keys": [
+      "month_end_date"
+    ],
+    "date": "month_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_usa_cpi": {
+    "kind": "fetch",
+    "target": "akshare.macro_usa_cpi",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_usa_fed_decision": {
+    "kind": "fetch",
+    "target": "akshare.macro_fed_decision",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_usa_nonfarm": {
+    "kind": "fetch",
+    "target": "akshare.macro_usa_nonfarm",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_macro_usa_unemployment": {
+    "kind": "fetch",
+    "target": "akshare.macro_usa_unemployment",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "akshare_stock_limitup_reason": {
+    "kind": "fetch",
+    "target": "akshare.stock_limitup_reason",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "bis_global_policy_rates": {
+    "kind": "fetch",
+    "target": "bis.global_policy_rates",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "bundesbank_federal_benchmark_yields": {
+    "kind": "fetch",
+    "target": "bundesbank.federal_benchmark_yields",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "calendars_global_exchange_sessions": {
+    "kind": "fetch",
+    "target": "calendars.global_exchange_sessions",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "cboe_global_risk_indices": {
+    "kind": "fetch",
+    "target": "cboe.global_risk_indices",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "cfets_fx_swap_curve": {
+    "kind": "fetch",
+    "target": "cfets.fx_swap_curve",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "cftc_global_futures_positions": {
+    "kind": "fetch",
+    "target": "cftc.global_futures_positions",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "coinbase_btc_usd_daily": {
+    "kind": "fetch",
+    "target": "coinbase.btc_usd_daily",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "csindex_index_performance": {
+    "kind": "fetch",
+    "target": "csindex.index_performance",
+    "keys": [
+      "index_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "ecb_global_fx_reference": {
+    "kind": "fetch",
+    "target": "ecb.global_fx_reference",
+    "keys": [
+      "date",
+      "series_id"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "excel_fastrategy_basic": {
+    "kind": "fetch",
+    "target": "excel.fastrategy_basic",
+    "keys": [
+      "strategy_code"
+    ],
+    "date": "setup_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "excel_fastrategy_fof_versus": {
+    "kind": "fetch",
+    "target": "excel.fastrategy_fof_versus",
+    "keys": [
+      "fund_code"
+    ],
+    "date": "setup_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "excel_fastrategy_portfolio": {
+    "kind": "fetch",
+    "target": "excel.fastrategy_portfolio",
+    "keys": [
+      "channel_code",
+      "strategy_code",
+      "fund_code",
+      "rebalancing_date"
+    ],
+    "date": "rebalancing_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "excel_fund_analysis_outlook": {
+    "kind": "fetch",
+    "target": "excel.fund_analysis_outlook",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "report_type"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "factor_g": {
+    "kind": "factor",
+    "target": "factors.g_factor",
+    "keys": [
+      "ts_code",
+      "calc_date"
+    ],
+    "date": "calc_date",
+    "cadence": "non_workday",
+    "requires": [
+      "factor_p"
+    ],
+    "inputs": [
+      "factors.p_factor"
+    ]
+  },
+  "factor_p": {
+    "kind": "factor",
+    "target": "factors.p_factor",
+    "keys": [
+      "ts_code",
+      "calc_date"
+    ],
+    "date": "calc_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "pit.pit_financial_indicators",
+      "pit.pit_industry_classification",
+      "tushare.stock_basic",
+      "tushare.index_swmember",
+      "tushare.index_cimember",
+      "tinysoft.stock_industry_versioned"
+    ]
+  },
+  "fed_macro_h41_wednesday": {
+    "kind": "fetch",
+    "target": "federalreserve.macro_h41_wednesday",
+    "keys": [
+      "date",
+      "released_on"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_global_economic_indicators": {
+    "kind": "fetch",
+    "target": "fred.global_economic_indicators",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_index_nasdaq100_total_return": {
+    "kind": "fetch",
+    "target": "fred.index_nasdaq100_total_return",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_credit_spread": {
+    "kind": "fetch",
+    "target": "fred.macro_credit_spread",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_dxy": {
+    "kind": "fetch",
+    "target": "fred.macro_dxy",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_fed_balance": {
+    "kind": "fetch",
+    "target": "fred.macro_fed_balance",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_fed_rate": {
+    "kind": "fetch",
+    "target": "fred.macro_fed_rate",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_sofr": {
+    "kind": "fetch",
+    "target": "fred.macro_sofr",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_sofr_term": {
+    "kind": "fetch",
+    "target": "fred.macro_sofr_term",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_ted": {
+    "kind": "fetch",
+    "target": "fred.macro_ted",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_treasury_yield": {
+    "kind": "fetch",
+    "target": "fred.macro_treasury_yield",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_us_hy_oas": {
+    "kind": "fetch",
+    "target": "fred.macro_us_hy_oas",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_us_ig_oas": {
+    "kind": "fetch",
+    "target": "fred.macro_us_ig_oas",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_us_real_yield_10y": {
+    "kind": "fetch",
+    "target": "fred.macro_us_real_yield_10y",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_us_short_rate": {
+    "kind": "fetch",
+    "target": "fred.macro_us_short_rate",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "fred_macro_vix": {
+    "kind": "fetch",
+    "target": "fred.macro_vix",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "ishares_allocation_fund_benchmark": {
+    "kind": "fetch",
+    "target": "ishares.allocation_fund_benchmark",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "ishares_global_portfolio_facts": {
+    "kind": "fetch",
+    "target": "ishares.global_portfolio_facts",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "ishares_us_nav_snapshots": {
+    "kind": "fetch",
+    "target": "ishares.us_nav_snapshots",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "issuer_global_index_valuation_monthly": {
+    "kind": "fetch",
+    "target": "issuer.global_index_valuation_monthly",
+    "keys": [
+      "series_id",
+      "month_end"
+    ],
+    "date": "month_end",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "kenfrench_us_bill_monthly_return": {
+    "kind": "fetch",
+    "target": "kenfrench.us_bill_monthly_return",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "kraken_xbt_usd_daily": {
+    "kind": "fetch",
+    "target": "kraken.xbt_usd_daily",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "macro_release_calendar": {
+    "kind": "fetch",
+    "target": "akshare.macro_release_calendar",
+    "keys": [
+      "indicator_code",
+      "period_end_date"
+    ],
+    "date": "period_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "massive_stock_us_basic": {
+    "kind": "fetch",
+    "target": "massive.stock_us_basic",
+    "keys": [
+      "ticker",
+      "snapshot_date"
+    ],
+    "date": "snapshot_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "massive_stock_us_daily": {
+    "kind": "fetch",
+    "target": "massive.stock_us_daily",
+    "keys": [
+      "ticker",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "massive_stock_us_split": {
+    "kind": "fetch",
+    "target": "massive.stock_us_split",
+    "keys": [
+      "event_id"
+    ],
+    "date": "execution_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "mofjp_jgb_yield_curve": {
+    "kind": "fetch",
+    "target": "mofjp.jgb_yield_curve",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "msci_global_equity_net_return": {
+    "kind": "fetch",
+    "target": "msci.global_equity_net_return",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "nbs_macro_housing_newstarts": {
+    "kind": "fetch",
+    "target": "nbs.macro_housing_newstarts",
+    "keys": [
+      "period_end_date"
+    ],
+    "date": "period_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "nyu_us_annual_asset_returns": {
+    "kind": "fetch",
+    "target": "nyu.us_annual_asset_returns",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "pbc_macro_mlt_loan": {
+    "kind": "fetch",
+    "target": "pbc.macro_mlt_loan",
+    "keys": [
+      "period_end_date"
+    ],
+    "date": "period_end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "phillyfed_employment_release_dates": {
+    "kind": "fetch",
+    "target": "phillyfed.employment_release_dates",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "phillyfed_unemployment_vintages": {
+    "kind": "fetch",
+    "target": "phillyfed.unemployment_vintages",
+    "keys": [
+      "series_id",
+      "date",
+      "observation_month"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "phillyfed_us_macro_release_values": {
+    "kind": "fetch",
+    "target": "phillyfed.us_macro_release_values",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "pit_balance_quarterly": {
+    "kind": "pit",
+    "target": "pit.pit_balance_quarterly",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date",
+      "data_source"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.fina_balancesheet",
+      "tushare.fina_express"
+    ]
+  },
+  "pit_cashflow_quarterly": {
+    "kind": "pit",
+    "target": "pit.pit_cashflow_quarterly",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date",
+      "data_source"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.fina_cashflow"
+    ]
+  },
+  "pit_earnings_revision_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_earnings_revision_monthly",
+    "keys": [
+      "obs_date",
+      "universe_type",
+      "universe_code"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_report_rc",
+      "rawdata.index_weight",
+      "rawdata.index_swmember"
+    ]
+  },
+  "pit_earnings_surprise_annual": {
+    "kind": "pit",
+    "target": "pit.pit_earnings_surprise_annual",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "non_workday",
+    "requires": [
+      "pit_income_quarterly",
+      "pit_stock_consensus_fy_monthly"
+    ],
+    "inputs": [
+      "pit.pit_income_quarterly",
+      "pit.pit_stock_consensus_fy_monthly"
+    ]
+  },
+  "pit_etf_index_a_share_proxy_fapi_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_etf_index_fapi_monthly",
+    "keys": [
+      "obs_date",
+      "index_code",
+      "benchmark_code",
+      "method_version"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [
+      "pit_etf_index_a_share_proxy_members_monthly",
+      "pit_stock_fttm_monthly"
+    ],
+    "inputs": [
+      "pit.pit_etf_index_members_monthly",
+      "pit.pit_stock_fttm_monthly",
+      "rawdata.stock_dailybasic",
+      "rawdata.index_weight"
+    ]
+  },
+  "pit_etf_index_a_share_proxy_members_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_etf_index_members_monthly",
+    "keys": [
+      "obs_date",
+      "index_code",
+      "ts_code",
+      "method_version"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.index_weight",
+      "rawdata.fund_etf_basic",
+      "rawdata.fund_etf_index"
+    ]
+  },
+  "pit_etf_index_fapi_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_etf_index_fapi_monthly",
+    "keys": [
+      "obs_date",
+      "index_code",
+      "benchmark_code",
+      "method_version"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [
+      "pit_etf_index_members_monthly",
+      "pit_stock_fttm_monthly"
+    ],
+    "inputs": [
+      "pit.pit_etf_index_members_monthly",
+      "pit.pit_stock_fttm_monthly",
+      "rawdata.stock_dailybasic",
+      "rawdata.index_weight"
+    ]
+  },
+  "pit_etf_index_members_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_etf_index_members_monthly",
+    "keys": [
+      "obs_date",
+      "index_code",
+      "ts_code",
+      "method_version"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.index_weight",
+      "rawdata.fund_etf_basic",
+      "rawdata.fund_etf_index",
+      "rawdata.fund_portfolio"
+    ]
+  },
+  "pit_financial_indicators": {
+    "kind": "pit",
+    "target": "pit.pit_financial_indicators",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date",
+      "data_source"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [
+      "pit_income_quarterly",
+      "pit_balance_quarterly"
+    ],
+    "inputs": [
+      "pit.pit_income_quarterly",
+      "pit.pit_balance_quarterly"
+    ]
+  },
+  "pit_income_quarterly": {
+    "kind": "pit",
+    "target": "pit.pit_income_quarterly",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date",
+      "data_source"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.fina_income",
+      "tushare.fina_express",
+      "tushare.fina_forecast"
+    ]
+  },
+  "pit_index_fttm_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_index_fttm_monthly",
+    "keys": [
+      "obs_date",
+      "universe_type",
+      "universe_code",
+      "weight_basis"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [
+      "pit_stock_fttm_monthly"
+    ],
+    "inputs": [
+      "pit.pit_stock_fttm_monthly",
+      "rawdata.index_weight",
+      "rawdata.stock_dailybasic",
+      "rawdata.stock_basic"
+    ]
+  },
+  "pit_industry_classification": {
+    "kind": "pit",
+    "target": "pit.pit_industry_classification",
+    "keys": [
+      "ts_code",
+      "obs_date",
+      "data_source"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "tushare.index_swmember",
+      "tushare.index_cimember"
+    ]
+  },
+  "pit_industry_fapi_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_industry_fapi_monthly",
+    "keys": [
+      "obs_date",
+      "classification_source",
+      "industry_level",
+      "industry_code",
+      "benchmark_code",
+      "method_version"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [
+      "pit_stock_fttm_monthly",
+      "pit_industry_classification"
+    ],
+    "inputs": [
+      "pit.pit_stock_fttm_monthly",
+      "pit.pit_industry_classification",
+      "rawdata.stock_dailybasic",
+      "rawdata.index_weight"
+    ]
+  },
+  "pit_industry_fttm_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_industry_fttm_monthly",
+    "keys": [
+      "obs_date",
+      "classification_source",
+      "industry_level",
+      "industry_code",
+      "weight_basis"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [
+      "pit_stock_fttm_monthly",
+      "pit_industry_classification"
+    ],
+    "inputs": [
+      "pit.pit_stock_fttm_monthly",
+      "pit.pit_industry_classification",
+      "rawdata.stock_dailybasic",
+      "rawdata.stock_basic"
+    ]
+  },
+  "pit_stock_consensus_fy_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_stock_consensus_fy_monthly",
+    "keys": [
+      "obs_date",
+      "ts_code",
+      "target_year"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_report_rc"
+    ]
+  },
+  "pit_stock_fttm_monthly": {
+    "kind": "pit",
+    "target": "pit.pit_stock_fttm_monthly",
+    "keys": [
+      "ts_code",
+      "org_name",
+      "obs_date"
+    ],
+    "date": "obs_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_report_rc",
+      "rawdata.stock_dailybasic"
+    ]
+  },
+  "tinysoft_bond_basic_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.bond_basic_ext",
+    "keys": [
+      "bond_code_raw"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_cbond_price_chg": {
+    "kind": "fetch",
+    "target": "tinysoft.cbond_price_chg",
+    "keys": [
+      "ts_code",
+      "change_date"
+    ],
+    "date": "change_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_abs_holding_detail": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_abs_holding_detail",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "rank_no",
+      "asset_code_raw"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_asset_alloc": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_asset_alloc",
+    "keys": [
+      "ts_code",
+      "report_date"
+    ],
+    "date": "report_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_basic_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_basic_ext",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_bond_alloc": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_bond_alloc",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "bond_category"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_bond_holding_detail": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_bond_holding_detail",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "rank_no",
+      "bond_code_raw"
+    ],
+    "date": "report_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_broker_seat": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_broker_seat",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "broker_name"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_cbond_holding_detail": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_cbond_holding_detail",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "rank_no",
+      "cbond_code_raw"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_classification_info": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_classification_info",
+    "keys": [
+      "attr_code",
+      "level_no",
+      "in_date"
+    ],
+    "date": "latest_change_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_classification_member": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_classification_member",
+    "keys": [
+      "ts_code",
+      "attr_code",
+      "level_no",
+      "in_date"
+    ],
+    "date": "latest_change_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_financial_quarterly_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_financial_quarterly_ext",
+    "keys": [
+      "ts_code",
+      "report_date"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_fof_holding_detail": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_fof_holding_detail",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "rank_no",
+      "holding_code_raw"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_holder_structure": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_holder_structure",
+    "keys": [
+      "ts_code",
+      "report_date"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_industry_alloc": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_industry_alloc",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "industry_name"
+    ],
+    "date": "report_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_manager_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_manager_ext",
+    "keys": [
+      "ts_code",
+      "manager_key",
+      "begin_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_minute": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_minute",
+    "keys": [
+      "ts_code",
+      "trade_time"
+    ],
+    "date": "trade_time",
+    "cadence": "manual_only",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_stock_holding_detail": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_stock_holding_detail",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "rank_no",
+      "security_code_raw"
+    ],
+    "date": "report_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_stock_trade_summary": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_stock_trade_summary",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "serial_no",
+      "security_code_raw",
+      "change_type"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_fund_top_holder": {
+    "kind": "fetch",
+    "target": "tinysoft.fund_top_holder",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "holder_name",
+      "holder_type"
+    ],
+    "date": "report_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_future_basic_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.future_basic_ext",
+    "keys": [
+      "contract_code_raw",
+      "change_date"
+    ],
+    "date": "change_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_future_product_mapping_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.future_product_mapping_ext",
+    "keys": [
+      "product_code",
+      "change_date"
+    ],
+    "date": "change_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_index_basic_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.index_basic_ext",
+    "keys": [
+      "index_code_raw"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_index_member_versioned": {
+    "kind": "fetch",
+    "target": "tinysoft.index_member_versioned",
+    "keys": [
+      "index_code_raw",
+      "con_code_raw",
+      "in_date"
+    ],
+    "date": "latest_change_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_index_minute": {
+    "kind": "fetch",
+    "target": "tinysoft.index_minute",
+    "keys": [
+      "index_code_raw",
+      "trade_time"
+    ],
+    "date": "trade_time",
+    "cadence": "manual_only",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_market_calendar_multi": {
+    "kind": "fetch",
+    "target": "tinysoft.market_calendar_multi",
+    "keys": [
+      "market_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_option_basic_daily_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.option_basic_daily_ext",
+    "keys": [
+      "contract_code_raw",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_basic_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_basic_ext",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_fina_pit_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.fina_pit_ext",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "finance_source",
+      "metric_name",
+      "report_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_holder_change_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_holder_change_ext",
+    "keys": [
+      "ts_code",
+      "ann_date",
+      "holder_name",
+      "change_direction",
+      "change_reason"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_hsgt_daily": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_hsgt_daily",
+    "keys": [
+      "channel_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_hsgt_hold": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_hsgt_hold",
+    "keys": [
+      "channel_code",
+      "trade_date",
+      "security_code_raw"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_hsgt_short_balance": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_hsgt_short_balance",
+    "keys": [
+      "channel_code",
+      "trade_date",
+      "security_code_raw"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_hsgt_top10": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_hsgt_top10",
+    "keys": [
+      "channel_code",
+      "trade_date",
+      "rank_no",
+      "security_code_raw"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_industry_versioned": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_industry_versioned",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "industry_source"
+    ],
+    "date": "trade_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_lending_balance": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_lending_balance",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_lending_summary": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_lending_summary",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "tenor_days",
+      "declare_type",
+      "data_type"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_lending_trade": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_lending_trade",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "tenor_days"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_margin": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_margin",
+    "keys": [
+      "trade_date",
+      "exchange_id"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_margindetail": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_margindetail",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_minute": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_minute",
+    "keys": [
+      "ts_code",
+      "trade_time"
+    ],
+    "date": "trade_time",
+    "cadence": "manual_only",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_pledge_balance": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_pledge_balance",
+    "keys": [
+      "security_code_raw",
+      "trade_date",
+      "data_source"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_pledge_detail": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_pledge_detail",
+    "keys": [
+      "security_code_raw",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_pledge_rate": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_pledge_rate",
+    "keys": [
+      "market_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_pledge_summary": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_pledge_summary",
+    "keys": [
+      "market_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_public_trade_info": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_public_trade_info",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "abnormal_type",
+      "broker_short_name",
+      "trade_action"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_repurchase_ext": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_repurchase_ext",
+    "keys": [
+      "ts_code",
+      "ann_date",
+      "report_date",
+      "repurchase_type"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_suspend": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_suspend",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "event_text"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tinysoft_stock_unlock_schedule": {
+    "kind": "fetch",
+    "target": "tinysoft.stock_unlock_schedule",
+    "keys": [
+      "ts_code",
+      "unlock_date",
+      "lock_type"
+    ],
+    "date": "unlock_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_cbond_basic": {
+    "kind": "fetch",
+    "target": "tushare.cbond_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_cbond_call": {
+    "kind": "fetch",
+    "target": "tushare.cbond_call",
+    "keys": [
+      "ts_code",
+      "ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_cbond_daily": {
+    "kind": "fetch",
+    "target": "tushare.cbond_daily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_cbond_factor_pro": {
+    "kind": "fetch",
+    "target": "tushare.cbond_factor_pro",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_cbond_issue": {
+    "kind": "fetch",
+    "target": "tushare.cbond_issue",
+    "keys": [
+      "ts_code",
+      "ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_cbond_rate": {
+    "kind": "fetch",
+    "target": "tushare.cbond_rate",
+    "keys": [
+      "ts_code",
+      "rate_start_date"
+    ],
+    "date": "rate_start_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_cbond_share": {
+    "kind": "fetch",
+    "target": "tushare.cbond_share",
+    "keys": [
+      "ts_code",
+      "end_date"
+    ],
+    "date": "end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_balancesheet": {
+    "kind": "fetch",
+    "target": "tushare.fina_balancesheet",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "f_ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_cashflow": {
+    "kind": "fetch",
+    "target": "tushare.fina_cashflow",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "f_ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_disclosure": {
+    "kind": "fetch",
+    "target": "tushare.fina_disclosure",
+    "keys": [
+      "ts_code",
+      "ann_date",
+      "end_date"
+    ],
+    "date": "end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_express": {
+    "kind": "fetch",
+    "target": "tushare.fina_express",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_forecast": {
+    "kind": "fetch",
+    "target": "tushare.fina_forecast",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_income": {
+    "kind": "fetch",
+    "target": "tushare.fina_income",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "f_ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_indicator": {
+    "kind": "fetch",
+    "target": "tushare.fina_indicator",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "ann_date"
+    ],
+    "date": "end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fina_mainbz": {
+    "kind": "fetch",
+    "target": "tushare.fina_mainbz",
+    "keys": [
+      "ts_code",
+      "end_date",
+      "bz_type",
+      "bz_item"
+    ],
+    "date": "end_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_adjfactor": {
+    "kind": "fetch",
+    "target": "tushare.fund_adjfactor",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_basic": {
+    "kind": "fetch",
+    "target": "tushare.fund_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_csrc_new": {
+    "kind": "fetch",
+    "target": "tushare.fund_csrc_new",
+    "keys": [
+      "report_date",
+      "title",
+      "status_date",
+      "status"
+    ],
+    "date": "report_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_daily": {
+    "kind": "fetch",
+    "target": "tushare.fund_daily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_dividend": {
+    "kind": "fetch",
+    "target": "tushare.fund_dividend",
+    "keys": [
+      "ts_code",
+      "ex_date"
+    ],
+    "date": "ex_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_etf_basic": {
+    "kind": "fetch",
+    "target": "tushare.fund_etf_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_etf_index": {
+    "kind": "fetch",
+    "target": "tushare.fund_etf_index",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_factor_pro": {
+    "kind": "fetch",
+    "target": "tushare.fund_factor_pro",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_manager": {
+    "kind": "fetch",
+    "target": "tushare.fund_manager",
+    "keys": [
+      "ts_code",
+      "name",
+      "begin_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_nav": {
+    "kind": "fetch",
+    "target": "tushare.fund_nav",
+    "keys": [
+      "ts_code",
+      "nav_date"
+    ],
+    "date": "nav_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_portfolio": {
+    "kind": "fetch",
+    "target": "tushare.fund_portfolio",
+    "keys": [
+      "ts_code",
+      "ann_date",
+      "symbol",
+      "end_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_fund_share": {
+    "kind": "fetch",
+    "target": "tushare.fund_share",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_future_basic": {
+    "kind": "fetch",
+    "target": "tushare.future_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_future_daily": {
+    "kind": "fetch",
+    "target": "tushare.future_daily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_future_holding": {
+    "kind": "fetch",
+    "target": "tushare.future_holding",
+    "keys": [
+      "trade_date",
+      "symbol",
+      "broker",
+      "exchange"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_future_mapping": {
+    "kind": "fetch",
+    "target": "tushare.future_mapping",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_hk_basic": {
+    "kind": "fetch",
+    "target": "tushare.hk_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_basic": {
+    "kind": "fetch",
+    "target": "tushare.index_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_cidaily": {
+    "kind": "fetch",
+    "target": "tushare.index_cidaily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_cimember": {
+    "kind": "fetch",
+    "target": "tushare.index_cimember",
+    "keys": [
+      "ts_code",
+      "l3_code",
+      "in_date"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_dailybasic": {
+    "kind": "fetch",
+    "target": "tushare.index_dailybasic",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_factor_pro": {
+    "kind": "fetch",
+    "target": "tushare.index_factor_pro",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_global": {
+    "kind": "fetch",
+    "target": "tushare.index_global",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_swdaily": {
+    "kind": "fetch",
+    "target": "tushare.index_swdaily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_swmember": {
+    "kind": "fetch",
+    "target": "tushare.index_swmember",
+    "keys": [
+      "ts_code",
+      "l3_code",
+      "in_date"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_index_weight": {
+    "kind": "fetch",
+    "target": "tushare.index_weight",
+    "keys": [
+      "index_code",
+      "con_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_cnm": {
+    "kind": "fetch",
+    "target": "tushare.macro_cn_m",
+    "keys": [
+      "month"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_cpi": {
+    "kind": "fetch",
+    "target": "tushare.macro_cpi",
+    "keys": [
+      "month_end_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_dr007": {
+    "kind": "fetch",
+    "target": "tushare.macro_dr007",
+    "keys": [
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_ecocal": {
+    "kind": "fetch",
+    "target": "tushare.macro_ecocal",
+    "keys": [
+      "date",
+      "time",
+      "country",
+      "event"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_ecocal_snapshots": {
+    "kind": "fetch",
+    "target": "tushare.macro_ecocal_snapshots",
+    "keys": [
+      "observed_at",
+      "event_at",
+      "country",
+      "event"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_hibor": {
+    "kind": "fetch",
+    "target": "tushare.macro_hibor",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_pmi": {
+    "kind": "fetch",
+    "target": "tushare.macro_pmi",
+    "keys": [
+      "month"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_ppi": {
+    "kind": "fetch",
+    "target": "tushare.macro_ppi",
+    "keys": [
+      "month"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_sf": {
+    "kind": "fetch",
+    "target": "tushare.macro_sf_month",
+    "keys": [
+      "month"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_macro_shibor": {
+    "kind": "fetch",
+    "target": "tushare.macro_shibor",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_option_basic": {
+    "kind": "fetch",
+    "target": "tushare.option_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_option_daily": {
+    "kind": "fetch",
+    "target": "tushare.option_daily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_option_factor": {
+    "kind": "fetch",
+    "target": "tushare.option_factor",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_option_oi_org": {
+    "kind": "fetch",
+    "target": "tushare.option_oi_org",
+    "keys": [
+      "trade_date",
+      "ts_code",
+      "call_put",
+      "rank_no"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_option_rank_org": {
+    "kind": "fetch",
+    "target": "tushare.option_rank_org",
+    "keys": [
+      "trade_date",
+      "exchange",
+      "stat_dim",
+      "ts_code",
+      "contract_type",
+      "indicator_code",
+      "rank_no"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_others_hktradecal": {
+    "kind": "fetch",
+    "target": "tushare.others_calendar",
+    "keys": [
+      "exchange",
+      "cal_date"
+    ],
+    "date": "cal_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_others_tradecal": {
+    "kind": "fetch",
+    "target": "tushare.others_calendar",
+    "keys": [
+      "exchange",
+      "cal_date"
+    ],
+    "date": "cal_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_adjfactor": {
+    "kind": "fetch",
+    "target": "tushare.stock_adjfactor",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_ahcomparison": {
+    "kind": "fetch",
+    "target": "tushare.stock_ahcomparison",
+    "keys": [
+      "trade_date",
+      "ts_code",
+      "hk_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_basic": {
+    "kind": "fetch",
+    "target": "tushare.stock_basic",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_blocktrade": {
+    "kind": "fetch",
+    "target": "tushare.stock_blocktrade",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "print_no"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_codemapping": {
+    "kind": "processor",
+    "target": "tushare.stock_code_mapping",
+    "keys": [
+      "ts_code_new",
+      "ts_code_old"
+    ],
+    "date": "",
+    "cadence": "manual_only",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_daily": {
+    "kind": "fetch",
+    "target": "tushare.stock_daily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_dailybasic": {
+    "kind": "fetch",
+    "target": "tushare.stock_dailybasic",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_dcdaily": {
+    "kind": "fetch",
+    "target": "tushare.stock_dcdaily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_dcindex": {
+    "kind": "fetch",
+    "target": "tushare.stock_dcindex",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_dcmember": {
+    "kind": "fetch",
+    "target": "tushare.stock_dcmember",
+    "keys": [
+      "ts_code",
+      "con_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_dividend": {
+    "kind": "fetch",
+    "target": "tushare.stock_dividend",
+    "keys": [
+      "ts_code",
+      "ex_date"
+    ],
+    "date": "ex_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_factor_pro": {
+    "kind": "fetch",
+    "target": "tushare.stock_factor_pro",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_hk_hold": {
+    "kind": "fetch",
+    "target": "tushare.stock_hk_hold",
+    "keys": [
+      "trade_date",
+      "exchange",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_holdernumber": {
+    "kind": "fetch",
+    "target": "tushare.stock_holdernumber",
+    "keys": [
+      "ts_code",
+      "ann_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_holdertrade": {
+    "kind": "fetch",
+    "target": "tushare.stock_holdertrade",
+    "keys": [
+      "ts_code",
+      "ann_date",
+      "holder_name",
+      "event_key"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_hsgt_top10": {
+    "kind": "fetch",
+    "target": "tushare.stock_hsgt_top10",
+    "keys": [
+      "trade_date",
+      "market_type",
+      "rank"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_kpl_member_daily": {
+    "kind": "fetch",
+    "target": "tushare.stock_kpl_member_daily",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_kplconcept": {
+    "kind": "fetch",
+    "target": "tushare.stock_kplconcept",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_kpllist": {
+    "kind": "fetch",
+    "target": "tushare.stock_kpllist",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "tag"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_kplmember": {
+    "kind": "fetch",
+    "target": "tushare.stock_kplmember",
+    "keys": [
+      "ts_code",
+      "con_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_limitlist": {
+    "kind": "fetch",
+    "target": "tushare.stock_limitlist",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_limitprice": {
+    "kind": "fetch",
+    "target": "tushare.stock_limitprice",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_margin": {
+    "kind": "fetch",
+    "target": "tushare.stock_margin",
+    "keys": [
+      "trade_date",
+      "exchange_id"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_margin_coll": {
+    "kind": "fetch",
+    "target": "tushare.stock_margin_coll",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_margin_mkt_d": {
+    "kind": "fetch",
+    "target": "tushare.stock_margin_mkt_d",
+    "keys": [
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_margin_mkt_m": {
+    "kind": "fetch",
+    "target": "tushare.stock_margin_mkt_m",
+    "keys": [
+      "month"
+    ],
+    "date": "month_end",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_margindetail": {
+    "kind": "fetch",
+    "target": "tushare.stock_margindetail",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_moneyflow": {
+    "kind": "fetch",
+    "target": "tushare.stock_moneyflow",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_moneyflow_hsgt": {
+    "kind": "fetch",
+    "target": "tushare.stock_moneyflow_hsgt",
+    "keys": [
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_monthly": {
+    "kind": "fetch",
+    "target": "tushare.stock_monthly",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_namechange": {
+    "kind": "fetch",
+    "target": "tushare.stock_namechange",
+    "keys": [
+      "ts_code",
+      "start_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_pledgestat": {
+    "kind": "fetch",
+    "target": "tushare.stock_pledgestat",
+    "keys": [
+      "ts_code",
+      "end_date"
+    ],
+    "date": "end_date",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_report_rc": {
+    "kind": "fetch",
+    "target": "tushare.stock_report_rc",
+    "keys": [
+      "ts_code",
+      "report_date",
+      "org_name",
+      "author_name",
+      "quarter"
+    ],
+    "date": "report_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_repurchase": {
+    "kind": "fetch",
+    "target": "tushare.stock_repurchase",
+    "keys": [
+      "ts_code",
+      "ann_date",
+      "proc"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_sharefloat": {
+    "kind": "fetch",
+    "target": "tushare.stock_sharefloat",
+    "keys": [
+      "ts_code",
+      "ann_date",
+      "float_date"
+    ],
+    "date": "ann_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_st": {
+    "kind": "fetch",
+    "target": "tushare.stock_st",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_tdx_member_daily": {
+    "kind": "fetch",
+    "target": "tushare.stock_tdx_member_daily",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_ths_member_daily": {
+    "kind": "fetch",
+    "target": "tushare.stock_ths_member_daily",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_thsdaily": {
+    "kind": "fetch",
+    "target": "tushare.stock_thsdaily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_thsindex": {
+    "kind": "fetch",
+    "target": "tushare.stock_thsindex",
+    "keys": [
+      "ts_code"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_thsmember": {
+    "kind": "fetch",
+    "target": "tushare.stock_thsmember",
+    "keys": [
+      "ts_code",
+      "con_code"
+    ],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_topinst": {
+    "kind": "fetch",
+    "target": "tushare.stock_topinst",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "exalter",
+      "side"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_toplist": {
+    "kind": "fetch",
+    "target": "tushare.stock_toplist",
+    "keys": [
+      "ts_code",
+      "trade_date",
+      "reason"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_ts_member_daily": {
+    "kind": "fetch",
+    "target": "tushare.stock_ts_member_daily",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "tushare_stock_weekly": {
+    "kind": "fetch",
+    "target": "tushare.stock_weekly",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "wind_global_asset_history": {
+    "kind": "fetch",
+    "target": "wind.global_asset_history",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "wind_global_edb_benchmarks": {
+    "kind": "fetch",
+    "target": "wind.global_edb_benchmarks",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "wind_index_ftm_monthly": {
+    "kind": "fetch",
+    "target": "wind.index_ftm_monthly",
+    "keys": [
+      "trade_date",
+      "ts_code"
+    ],
+    "date": "trade_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "wind_macro_global_daily": {
+    "kind": "fetch",
+    "target": "wind.macro_global_daily",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "wind_p0_observation": {
+    "kind": "fetch",
+    "target": "wind.p0_observation",
+    "keys": [
+      "profile",
+      "obs_date",
+      "code",
+      "field"
+    ],
+    "date": "obs_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "wind_p1_observation": {
+    "kind": "fetch",
+    "target": "wind.p1_observation",
+    "keys": [
+      "code",
+      "obs_date"
+    ],
+    "date": "obs_date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "yahoo_global_etf_returns": {
+    "kind": "fetch",
+    "target": "yahoo.global_etf_returns",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "yahoo_global_reference_indices": {
+    "kind": "fetch",
+    "target": "yahoo.global_reference_indices",
+    "keys": [
+      "series_id",
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "yahoo_index_sp500_total_return": {
+    "kind": "fetch",
+    "target": "yahoo.index_sp500_total_return",
+    "keys": [
+      "date"
+    ],
+    "date": "date",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": []
+  },
+  "futures_features_daily": {
+    "kind": "feature",
+    "target": "features.mv_futures_features_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.future_daily",
+      "tushare.future_holding",
+      "rawdata.index_factor_pro"
+    ]
+  },
+  "option_sentiment_daily": {
+    "kind": "feature",
+    "target": "features.mv_option_sentiment_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.option_basic",
+      "tushare.option_daily"
+    ]
+  },
+  "etf_product_facts_current": {
+    "kind": "feature",
+    "target": "features.mv_etf_product_facts_current",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.fund_etf_basic",
+      "rawdata.fund_basic",
+      "rawdata.fund_daily",
+      "rawdata.fund_candidate_daily_quote",
+      "rawdata.fund_nav",
+      "rawdata.fund_share"
+    ]
+  },
+  "fund_holdings_quarterly": {
+    "kind": "feature",
+    "target": "features.mv_fund_holdings_quarterly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.fund_portfolio"
+    ]
+  },
+  "lof_product_facts_current": {
+    "kind": "feature",
+    "target": "features.mv_lof_product_facts_current",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.fund_basic",
+      "rawdata.fund_daily",
+      "rawdata.fund_candidate_daily_quote",
+      "rawdata.fund_nav",
+      "rawdata.fund_overview_em",
+      "rawdata.others_calendar"
+    ]
+  },
+  "etf_exposure_technical_current_universe_daily": {
+    "kind": "feature",
+    "target": "features.mv_etf_exposure_technical_current_universe_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "fund_pool_on.etf_candidate_master_current",
+      "rawdata.index_factor_pro",
+      "rawdata.index_swdaily"
+    ]
+  },
+  "index_direct_valuation_daily": {
+    "kind": "feature",
+    "target": "features.mv_index_direct_valuation_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.index_dailybasic",
+      "rawdata.index_swdaily"
+    ]
+  },
+  "index_features_daily": {
+    "kind": "feature",
+    "target": "features.mv_index_features_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.index_dailybasic",
+      "tushare.index_factor_pro",
+      "akshare.macro_bond_rate"
+    ]
+  },
+  "index_fundamental_daily": {
+    "kind": "feature",
+    "target": "features.mv_index_fundamental_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.index_weight",
+      "tushare.stock_dailybasic"
+    ]
+  },
+  "index_rsrs_daily": {
+    "kind": "feature",
+    "target": "features.mv_index_rsrs_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.index_factor_pro"
+    ]
+  },
+  "index_technical_daily": {
+    "kind": "feature",
+    "target": "features.mv_index_technical_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.index_factor_pro"
+    ]
+  },
+  "style_features_daily": {
+    "kind": "feature",
+    "target": "features.mv_style_features_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.index_factor_pro"
+    ]
+  },
+  "dc_index_features_daily": {
+    "kind": "feature",
+    "target": "features.mv_dc_index_features_daily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_dcindex",
+      "rawdata.stock_dcdaily"
+    ]
+  },
+  "industry_earnings_observation_monthly": {
+    "kind": "feature",
+    "target": "features.mv_industry_earnings_observation_monthly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "pit.pit_industry_fapi_monthly",
+      "pit.pit_industry_fttm_monthly"
+    ]
+  },
+  "industry_features_daily": {
+    "kind": "feature",
+    "target": "features.mv_industry_features_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.index_swdaily",
+      "tushare.index_swmember"
+    ]
+  },
+  "industry_toplist_signal_daily": {
+    "kind": "feature",
+    "target": "features.mv_industry_toplist_signal_daily",
+    "keys": [
+      "industry_level",
+      "industry_code",
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_toplist",
+      "rawdata.index_swmember",
+      "rawdata.stock_daily"
+    ]
+  },
+  "macro_liquidity_monthly": {
+    "kind": "feature",
+    "target": "features.mv_macro_liquidity_monthly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.macro_sf_month",
+      "rawdata.macro_cn_m"
+    ]
+  },
+  "macro_rate_daily": {
+    "kind": "feature",
+    "target": "features.mv_macro_rate_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "akshare.macro_bond_rate"
+    ]
+  },
+  "ah_premium_daily": {
+    "kind": "feature",
+    "target": "features.mv_ah_premium_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_ahcomparison"
+    ]
+  },
+  "concept_features_daily": {
+    "kind": "feature",
+    "target": "features.mv_concept_features_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_kplconcept"
+    ]
+  },
+  "etf_flow_daily": {
+    "kind": "feature",
+    "target": "features.mv_etf_flow_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.fund_share",
+      "tushare.fund_nav",
+      "tushare.fund_etf_basic",
+      "tushare.fund_basic",
+      "tushare.others_calendar"
+    ]
+  },
+  "holdertrade_weekly": {
+    "kind": "feature",
+    "target": "features.mv_holdertrade_weekly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_holdertrade"
+    ]
+  },
+  "limit_industry_daily": {
+    "kind": "feature",
+    "target": "features.mv_limit_industry_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_limitlist",
+      "rawdata.index_swmember"
+    ]
+  },
+  "margin_turnover_daily": {
+    "kind": "feature",
+    "target": "features.mv_margin_turnover_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_margin",
+      "tushare.stock_daily"
+    ]
+  },
+  "market_sentiment_daily": {
+    "kind": "feature",
+    "target": "features.mv_market_sentiment_daily",
+    "keys": [
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_factor_pro",
+      "tushare.stock_limitlist",
+      "tushare.stock_st",
+      "tushare.stock_margin",
+      "tushare.stock_dailybasic"
+    ]
+  },
+  "market_size_daily": {
+    "kind": "feature",
+    "target": "features.mv_market_size_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_factor_pro"
+    ]
+  },
+  "market_stats_daily": {
+    "kind": "feature",
+    "target": "features.mv_market_stats_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_dailybasic"
+    ]
+  },
+  "market_technical_daily": {
+    "kind": "feature",
+    "target": "features.mv_market_technical_daily",
+    "keys": [
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_factor_pro"
+    ]
+  },
+  "money_flow_daily": {
+    "kind": "feature",
+    "target": "features.mv_money_flow_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_moneyflow"
+    ]
+  },
+  "repurchase_weekly": {
+    "kind": "feature",
+    "target": "features.mv_repurchase_weekly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_repurchase"
+    ]
+  },
+  "risk_appetite_daily": {
+    "kind": "feature",
+    "target": "features.mv_risk_appetite_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "tushare.stock_factor_pro",
+      "tushare.stock_st",
+      "tushare.stock_basic",
+      "tushare.cbond_daily"
+    ]
+  },
+  "stock_analyst_coverage": {
+    "kind": "feature",
+    "target": "features.mv_stock_analyst_coverage",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_report_rc"
+    ]
+  },
+  "stock_balance_quarterly": {
+    "kind": "feature",
+    "target": "features.mv_stock_balance_quarterly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.fina_balancesheet",
+      "rawdata.fina_express"
+    ]
+  },
+  "stock_cashflow_quarterly": {
+    "kind": "feature",
+    "target": "features.mv_stock_cashflow_quarterly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.fina_cashflow"
+    ]
+  },
+  "stock_daily_enriched": {
+    "kind": "feature",
+    "target": "features.mv_stock_daily_enriched",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_daily",
+      "rawdata.stock_dailybasic"
+    ]
+  },
+  "stock_fina_indicator": {
+    "kind": "feature",
+    "target": "features.mv_stock_fina_indicator",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.fina_indicator"
+    ]
+  },
+  "stock_income_quarterly": {
+    "kind": "feature",
+    "target": "features.mv_stock_income_quarterly",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.fina_income",
+      "rawdata.fina_express",
+      "rawdata.fina_forecast"
+    ]
+  },
+  "stock_industry_monthly_snapshot": {
+    "kind": "feature",
+    "target": "features.mv_stock_industry_monthly_snapshot",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.index_swmember",
+      "rawdata.index_cimember"
+    ]
+  },
+  "stock_sharefloat_schedule": {
+    "kind": "feature",
+    "target": "features.mv_stock_sharefloat_schedule",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_sharefloat",
+      "rawdata.stock_dailybasic"
+    ]
+  },
+  "stock_shareholder_concentration": {
+    "kind": "feature",
+    "target": "features.mv_stock_shareholder_concentration",
+    "keys": [],
+    "date": "",
+    "cadence": "non_workday",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_holdernumber"
+    ]
+  },
+  "stock_toplist_event_daily": {
+    "kind": "feature",
+    "target": "features.mv_stock_toplist_event_daily",
+    "keys": [],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_toplist",
+      "rawdata.stock_daily"
+    ]
+  },
+  "stock_sma_daily": {
+    "kind": "feature",
+    "target": "features.mv_stock_sma_daily",
+    "keys": [
+      "ts_code",
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_daily"
+    ]
+  },
+  "all_a_index_daily": {
+    "kind": "feature",
+    "target": "features.all_a_index_daily",
+    "keys": [
+      "series_id",
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.stock_daily",
+      "rawdata.stock_dailybasic",
+      "rawdata.stock_basic",
+      "rawdata.stock_code_mapping",
+      "rawdata.stock_dividend",
+      "rawdata.others_calendar"
+    ]
+  },
+  "all_a_index_expma_monthly": {
+    "kind": "feature",
+    "target": "features.all_a_expma_monthly",
+    "keys": [
+      "series_id",
+      "signal_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "features.all_a_index_daily",
+      "rawdata.others_calendar"
+    ]
+  },
+  "microcap400_index_daily": {
+    "kind": "feature",
+    "target": "features.microcap400_index_daily",
+    "keys": [
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.others_calendar",
+      "rawdata.stock_basic",
+      "rawdata.stock_dailybasic",
+      "rawdata.stock_st",
+      "rawdata.stock_namechange",
+      "rawdata.stock_daily"
+    ]
+  },
+  "microcap400_daily_ew": {
+    "kind": "feature",
+    "target": "features.microcap400_daily_ew",
+    "keys": [
+      "trade_date"
+    ],
+    "date": "",
+    "cadence": "daily",
+    "requires": [],
+    "inputs": [
+      "rawdata.others_calendar",
+      "rawdata.stock_basic",
+      "rawdata.stock_dailybasic",
+      "rawdata.stock_st",
+      "rawdata.stock_namechange",
+      "rawdata.stock_daily"
+    ]
+  }
+}
