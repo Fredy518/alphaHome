@@ -26,8 +26,38 @@ def main(argv=None):
     p.add_argument("--out", type=Path, required=True)
     p = cmd.add_parser("verify-plan")
     p.add_argument("file", type=Path)
+    p = cmd.add_parser(
+        "audit", help="local read-only governance run; never enrolls a schedule"
+    )
+    p.add_argument("--cutoff", type=date.fromisoformat, required=True)
+    p.add_argument("--out", required=True, type=Path)
+    p = cmd.add_parser("replay", help="check a verified historical release")
+    p.add_argument("--vault", type=Path, required=True)
+    p.add_argument("--group", required=True)
+    p.add_argument("--period", type=date.fromisoformat)
+    p.add_argument("--release")
     a = parser.parse_args(argv)
-    if a.command == "catalog":
+    if a.command == "audit":
+        from .morning import verify_reporting
+        from .local import now
+
+        if a.cutoff > now().date():
+            parser.error("future cutoff")
+        result = verify_reporting(
+            a.out,
+            a.cutoff,
+            a.out / "audit" / now().strftime("%Y%m%d_%H%M%S%f"),
+            "rehearsal",
+        )
+        print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
+        return 0 if result["status"] == "passed" else 2
+    if a.command == "replay":
+        from .vault import load_release
+
+        result = load_release(
+            a.vault, a.group, business_date=a.period, release=a.release
+        )
+    elif a.command == "catalog":
         from .catalog import build
 
         result = build(a.evidence, a.out)

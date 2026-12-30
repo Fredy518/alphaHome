@@ -449,15 +449,13 @@
       "handler": "fetch",
       "mode": "specialist",
       "tasks": [
-        "tushare_fund_daily",
-        "tushare_fund_nav",
-        "tushare_fund_share",
         "tushare_fund_basic",
         "tushare_fund_etf_basic",
-        "tushare_fund_manager",
-        "tushare_fund_adjfactor"
+        "tushare_fund_manager"
       ],
-      "requires": [],
+      "requires": [
+        "fund_early"
+      ],
       "fee": "no_new_cost",
       "policy": "explicit_only",
       "timeout_seconds": 1800,
@@ -523,6 +521,21 @@
       "policy": "explicit_only",
       "timeout_seconds": 1800,
       "retries": 0
+    },
+    "fund_early": {
+      "handler": "fetch",
+      "mode": "candidate",
+      "tasks": [
+        "tushare_fund_daily",
+        "tushare_fund_nav",
+        "tushare_fund_share",
+        "tushare_fund_adjfactor"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 1
     }
   },
   "profiles": {
@@ -533,8 +546,7 @@
       "margin"
     ],
     "preopen": [
-      "fund_pool",
-      "rates",
+      "fund_early",
       "checks"
     ],
     "morning": [
@@ -561,7 +573,7 @@
       "close"
     ],
     "fund_base": [
-      "fund_pool"
+      "fund_early"
     ],
     "due": [
       "checks"
