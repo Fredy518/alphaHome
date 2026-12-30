@@ -9,6 +9,53 @@ from typing import Dict
 from ..utils.dpi_aware_ui import get_ui_factory
 
 
+def named_preview(profile, cutoff):
+    from ...governance.planning import resolve
+    return resolve(profile, cutoff, origin="gui")
+
+
+def _open_plans(parent):
+    from datetime import date
+    from ...governance.planning import configuration
+    from ...governance.local import now
+    window = tk.Toplevel(parent)
+    window.title("生产计划 · 离线预览")
+    window.geometry("790x530")
+    row = ttk.Frame(window, padding=12)
+    row.pack(fill="x")
+    names = sorted(configuration()[0]["profiles"])
+    combo = ttk.Combobox(row, values=names, state="readonly", width=21)
+    combo.set("preopen")
+    combo.pack(side="left")
+    ttk.Label(row, text="  业务截止日  ").pack(side="left")
+    day = ttk.Entry(row, width=14)
+    day.insert(0, now().date().isoformat())
+    day.pack(side="left")
+    box = tk.Text(window, wrap="word", padx=16, pady=10)
+    box.pack(fill="both", expand=True)
+
+    def render(*_):
+        try:
+            plan = named_preview(combo.get(), date.fromisoformat(day.get()))
+            lines = ["仅预览范围 · 不写库、不启动采集，具体执行须先核验交易日及上游版本。",
+                     "计划摘要 " + plan["plan_hash"]]
+            for node in plan["units"]:
+                lines.extend(["", f"{node['name']}  /  {node['handler']}  /  {node['mode']}",
+                              "依赖 " + (", ".join(node["requires"]) or "无")])
+                lines.extend(f"  {name}  →  {target}" for name,target in zip(node["tasks"],node["targets"]))
+        except (KeyError, ValueError, OSError) as exc:
+            lines = ["无法预览，请检查日期与计划定义。", str(exc)]
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        box.insert("1.0", "\n".join(lines))
+        box.configure(state="disabled")
+
+    ttk.Button(row, text="预览", command=render).pack(side="left",padx=8)
+    combo.bind("<<ComboboxSelected>>", render)
+    day.bind("<Return>",render)
+    render()
+
+
 def create_daily_update_tab(parent: ttk.Frame) -> Dict[str, tk.Widget]:
     widgets: Dict[str, tk.Widget] = {}
     ui_factory = get_ui_factory()
@@ -37,6 +84,9 @@ def create_daily_update_tab(parent: ttk.Frame) -> Dict[str, tk.Widget]:
     preview_button = ui_factory.create_button(button_frame, text="预览今日计划")
     preview_button.pack(side=tk.LEFT, padx=(0, 6))
     widgets["daily_update_preview_button"] = preview_button
+    named = ttk.Button(button_frame,text="生产计划",command=lambda: _open_plans(parent))
+    named.pack(side=tk.LEFT,padx=(0,6))
+    widgets["governance_preview_button"] = named
 
     run_button = ui_factory.create_button(
         button_frame,

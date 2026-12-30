@@ -1,7 +1,6 @@
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List
 
-import pandas as pd
 
 from ...sources.tushare import TushareTask
 from ....common.task_system.task_decorator import task_register
@@ -50,7 +49,9 @@ class TushareStockAdjFactorTask(TushareTask):
     schema_def = {
         "ts_code": {"type": "VARCHAR(15)", "constraints": "NOT NULL"},
         "trade_date": {"type": "DATE", "constraints": "NOT NULL"},
-        "adj_factor": {"type": "NUMERIC(12,8)"},
+        # 600653.SH reached 10055.6401. Preserve the 12 integral places of
+        # installed numeric(18,6) and eight fractional places for new tables.
+        "adj_factor": {"type": "NUMERIC(20,8)"},
     }
 
     # 7.数据验证规则

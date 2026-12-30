@@ -88,6 +88,12 @@ class DataCollectionProductionUpdater:
         self.progress_callback = progress_callback
         if trigger_origin not in {"manual", "scheduled", "unspecified"}:
             raise ValueError("Unknown collection trigger origin")
+        if trigger_origin == "scheduled" and (
+            not self.requested_task_names or any(
+                not isinstance(name, str) or not name.strip() for name in self.requested_task_names
+            )
+        ):
+            raise ValueError("scheduled_collection_requires_named_tasks")
         self.trigger_origin = trigger_origin
         self.receipt_dir = Path(receipt_dir) if receipt_dir is not None else None
         self.receipt_recorded = False

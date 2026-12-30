@@ -6,6 +6,7 @@ AlphaHome 是一个面向个人和内部投研环境的量化数据与离线特�
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
+| [`alphahome.governance`](docs/architecture/governance-1.4.md) | 1.4 本机治理 | 只读盘点、数据字典、命名计划、晨报、版本回放与按组核验。安装不会自动登记排程 |
 | `alphahome.fetchers` | 可用 | 统一任务框架，已覆盖 Tushare、AkShare、Tinysoft、Excel 等数据源任务 |
 | [`alphahome.overseas`](docs/architecture/overseas-1.3.md) | 1.3 本机生产 | 海外研究数据分版本采集与质量检查。笔记本专用，JKP 非商业数据单独隔离 |
 | [`wind_excel`](alphahome/fetchers/sources/wind/README.md) | 可独立安装 | 通过本机 Wind Excel 插件获取 WSS 截面、WSD 时间序列和 EDB 日频、月频数据，直接返回 DataFrame |
@@ -30,6 +31,16 @@ uv lock --check --offline
 ```
 
 后续命令中的 `python` 指上述候选环境解释器。完整环境和最低版本验证见[可复现运行环境](docs/development/reproducible-runtime.md)。
+
+### 1.4.0 首次使用
+
+在仓库根目录预览清晨计划，无需访问数据库或供应商。
+
+```powershell
+python -m alphahome.governance plan preopen --cutoff 2026-12-30
+```
+
+需要核对 AlphaDB 本机目录时，参阅[治理操作说明](docs/architecture/governance-1.4.md)和[生产入口清单](docs/architecture/production-entrypoints.md)。两融与基金申报专项见[采集及校验说明](docs/tasks/tushare_margin_funds.md)。已在运行的实例应保留各自的代码、解释器和回执目录，版本升级不会自动切换任务。
 
 
 Tinysoft 的 pyTSL 后端通过 `tspytsl` 安装包提供 `import pyTSL`；OPI 后端使用已包含的 `aiohttp`，无需安装该可选依赖。平台要求及验证方法见[安装指南](docs/setup/installation.md#tinysoftpytsl)。

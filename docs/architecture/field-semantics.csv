@@ -1,0 +1,118 @@
+target,column,meaning,unit,boundary
+tushare.stock_daily,open,开盘价,元,原始报价；归一化面值需同步复权因子口径
+tushare.stock_daily,high,日内最高价,元,原始报价
+tushare.stock_daily,low,日内最低价,元,原始报价
+tushare.stock_daily,close,收盘价,元,原价与同日复权因子配对；不得直接混用天软归一价
+tushare.stock_daily,pre_close,昨收参考价,元,除权时与上一交易日收盘可不同
+tushare.stock_daily,volume,日成交量,手,与天软股数对照乘100；盘后成交单列
+tushare.stock_daily,amount,日成交额,千元,与天软元口径对照乘1000；异常跳变需联查成交量和价格
+tushare.stock_daily,pct_chg,当日涨跌幅,百分数,计算收益前除100
+tushare.stock_adjfactor,adj_factor,复权因子,倍数,原始价格配原始因子；早期面值归一后不能重复计入
+tushare.stock_blocktrade,volume,大宗交易成交量,万股,按股数比较乘10000
+tushare.stock_blocktrade,amount_exact,大宗交易金额原精度,万元,核对成交时优先使用原精度列
+tushare.stock_blocktrade,print_no,同组交易序号,序号,避免交易记录因同键被吞并；按任务复合键选择
+tushare.stock_dailybasic,total_share,总股本,万股,股本变动按生效日和资料可知日分别处理
+tushare.stock_dailybasic,float_share,流通股本,万股,注意与自由流通股本区分
+tushare.stock_dailybasic,total_mv,总市值,万元,与总股本及收盘价核对
+tushare.stock_dailybasic,circ_mv,流通市值,万元,与流通股本及收盘价核对
+tushare.stock_holdertrade,event_key,披露事件身份键,标识,同一公告可能对应多笔事件
+tushare.stock_holdertrade,ann_date,公告日期,日期,不得把变动起点当作公告可知日
+tushare.fina_income,n_income_attr_p,归母净利润,元,累计口径；读取当时可见版本后再拆单季
+tushare.fina_balancesheet,total_assets,总资产,元,期末存量；保留晚披露修订版本
+tushare.fina_cashflow,n_cashflow_act,经营现金流净额,元,累计口径；不得以其他指标回填
+tushare.fina_cashflow,free_cashflow,供应商自由现金流,元,不能直接用FCFF或经营净现金流减资本开支代填
+pit.pit_income_quarterly,ann_date,公开可知日,日期,正式报告按原公告和实际公告较晚者；重构口径不代表系统首收
+pit.pit_income_quarterly,data_source,利润数据来源,枚举,报告、快报与预告须分别处理；禁止使用未来公告补值
+pit.pit_income_quarterly,n_income_attr_p,归母净利润单季口径,元,核对来源及转换状态；前季累计重述会影响相邻季度拆分
+pit.pit_financial_indicators,ann_date,指标可知日,日期,检查父报表版本及来源可得时间
+factors.p_factor,calc_date,P 因子截面日,日期,自然周五截面；交易执行时间另判
+factors.g_factor,calc_date,G 因子截面日,日期,自然周五截面；检查与 P 同日对齐
+massive.stock_us_daily,trade_date,美股交易日,日期,按纽约市场已完成交易日
+massive.stock_us_daily,observed_at,本机观察时间,时间戳,供应商日期不能代替实收时间
+kenfrench.us_bill_monthly_return,value,美国短期国库券月收益,百分数,FF3 RF 月末标记；与拼接利率分开
+kenfrench.us_bill_monthly_return,date,收益所属月份,自然月末,不代表源文件发布日期
+tinysoft.stock_margin,rzye,融资余额,待核,与同名 Tushare 源分开；rawdata 默认上游为 Tushare
+tushare.others_calendar,exchange,交易所,代码,境内基础验收以 SSE 为基准
+tushare.others_calendar,cal_date,日历日期,日期,按交易所分别取值
+tushare.others_calendar,is_open,是否开市,0或1,无记录不等于休市
+tushare.stock_daily,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.stock_daily,trade_date,交易日,日期,不是系统收件日
+tushare.stock_adjfactor,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.stock_adjfactor,trade_date,交易日,日期,不是系统收件日
+tushare.stock_dailybasic,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.stock_dailybasic,trade_date,交易日,日期,不是系统收件日
+tushare.index_factor_pro,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.index_factor_pro,trade_date,交易日,日期,不是系统收件日
+tushare.index_factor_pro,close,指数收盘点位,点,不自动代表全收益指数
+tushare.fund_daily,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.fund_daily,trade_date,交易日,日期,不是系统收件日
+tushare.fund_daily,close,场内收盘价,元/份,未复权，配套同日因子
+tushare.fund_adjfactor,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.fund_adjfactor,trade_date,交易日,日期,不是系统收件日
+tushare.fund_adjfactor,adj_factor,复权因子,倍数,与同日原价配对
+tushare.fund_share,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.fund_share,trade_date,交易日,日期,不是系统收件日
+tushare.fund_share,fd_share,基金份额,万份,跨日变化应核对有效日期与缺口
+tushare.fund_nav,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.fund_nav,nav_date,净值所属日,日期,按产品核对公告日及修订
+tushare.fund_nav,ann_date,披露日,日期,结合实际公告日及使用时点核查
+tushare.fund_nav,unit_nav,单位净值,计价币种/份,按产品币种确认
+tushare.fund_nav,accum_nav,累计净值,计价币种/份,不得直接视为红利再投资
+tushare.fina_income,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.fina_income,end_date,报告期末,日期,不能代替可知日期
+tushare.fina_income,ann_date,披露日,日期,结合实际公告日及使用时点核查
+tushare.fina_income,f_ann_date,实际公告日,日期,检查版本键，区分系统收件
+tushare.fina_income,report_type,报表口径代码,枚举,正式合并报表筛选 1
+tushare.fina_balancesheet,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.fina_balancesheet,end_date,报告期末,日期,不能代替可知日期
+tushare.fina_balancesheet,ann_date,披露日,日期,结合实际公告日及使用时点核查
+tushare.fina_balancesheet,f_ann_date,实际公告日,日期,检查版本键，区分系统收件
+tushare.fina_balancesheet,report_type,报表口径代码,枚举,正式合并报表筛选 1
+tushare.fina_cashflow,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.fina_cashflow,end_date,报告期末,日期,不能代替可知日期
+tushare.fina_cashflow,ann_date,披露日,日期,结合实际公告日及使用时点核查
+tushare.fina_cashflow,f_ann_date,实际公告日,日期,检查版本键，区分系统收件
+tushare.fina_cashflow,report_type,报表口径代码,枚举,正式合并报表筛选 1
+pit.pit_income_quarterly,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+pit.pit_income_quarterly,end_date,报告期末,日期,不能代替可知日期
+pit.pit_balance_quarterly,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+pit.pit_balance_quarterly,end_date,报告期末,日期,不能代替可知日期
+pit.pit_balance_quarterly,ann_date,公开可知日,日期,当日盘前不可使用无时间戳的当日公告
+pit.pit_balance_quarterly,data_source,信息来源类型,枚举,正式报告和快报分别处理
+pit.pit_balance_quarterly,tot_assets,期末资产总计,元,按报告类型和可知版本读取
+pit.pit_cashflow_quarterly,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+pit.pit_cashflow_quarterly,end_date,报告期末,日期,不能代替可知日期
+pit.pit_cashflow_quarterly,ann_date,公开可知日,日期,当日盘前不可使用无时间戳的当日公告
+pit.pit_cashflow_quarterly,data_source,信息来源类型,枚举,正式报告和快报分别处理
+pit.pit_cashflow_quarterly,n_cashflow_act,经营现金流净额,元,正式报表累计值，查询时按公开版本选择
+pit.pit_financial_indicators,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+pit.pit_financial_indicators,end_date,报告期末,日期,不能代替可知日期
+pit.pit_financial_indicators,data_source,信息来源类型,枚举,正式报告和快报分别处理
+pit.pit_financial_indicators,source_available_date,输入最晚可知日,日期,不得晚于采用的可知截面
+pit.pit_financial_indicators,roe_excl_ttm,滚动归母净利润与净资产比,百分数,按本库公式复核，不能按字段名推断扣非
+factors.p_factor,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+factors.p_factor,ann_date,公开可知日,日期,当日盘前不可使用无时间戳的当日公告
+factors.p_factor,source_available_date,输入最晚可知日,日期,不得晚于采用的可知截面
+factors.p_factor,p_score,P 综合得分,分,适用当期 P 公式与截面
+factors.g_factor,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+factors.g_factor,ann_date,公开可知日,日期,当日盘前不可使用无时间戳的当日公告
+factors.g_factor,source_available_date,输入最晚可知日,日期,不得晚于采用的可知截面
+factors.g_factor,g_score,G 综合得分,分,核对同版本 P 及分项覆盖
+akshare.macro_bond_rate,country,国家,代码,CN 或 US
+akshare.macro_bond_rate,term,期限,期限标签,例如 10y 表示十年
+akshare.macro_bond_rate,date,观察日期,日期,按各自市场核对滞后
+akshare.macro_bond_rate,yield,国债收益率,百分数,缺失期限不能推断利差
+tushare.macro_cpi,month_end_date,统计月末,日期,不是公开日
+tushare.macro_cpi,nt_yoy,全国居民消费价格同比,百分数,需核实发布日期及修订
+tushare.macro_dr007,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.macro_dr007,trade_date,交易日,日期,不是系统收件日
+tushare.macro_dr007,dr007_pct,存款类机构七天回购利率,百分数,核对可用日代理
+tushare.macro_dr007,availability_date_proxy,可用日代理,日期,不能证明实际发布时间
+kenfrench.us_bill_monthly_return,series_id,月度序列标识,代码,RF_1M 使用同一批次基准
+tushare.stock_holdertrade,ts_code,证券或品种代码,标识,保留市场后缀，换码须核对有效期
+tushare.stock_holdertrade,holder_name,股东名称,名称,同名的多个事件须区分
+tushare.stock_holdertrade,change_vol,变动股数,股,方向另查 in_de
+tinysoft.stock_minute,amount,分钟成交额,元,仅 2026-09-14 对照样本确认，其他批次待核，禁止统一换算
+tinysoft.index_minute,amount,分钟成交额,千元,仅 2026-09-14 对照样本确认，其他批次待核，禁止统一换算
+tinysoft.fund_minute,amount,分钟成交额,千元,仅 2026-09-14 对照样本确认，其他批次待核，禁止统一换算
+tushare.index_basic,base_point,基点,点,区分指数基期与当前报价，原始精度按来源复核

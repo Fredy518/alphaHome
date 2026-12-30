@@ -1,0 +1,597 @@
+{
+  "version": 1,
+  "products": {
+    "calendar": {
+      "table": "tushare.others_calendar",
+      "date": "cal_date",
+      "label": "交易日历",
+      "fields": [
+        "exchange",
+        "cal_date",
+        "is_open"
+      ],
+      "calendar": "SSE"
+    },
+    "equity": {
+      "table": "tushare.stock_daily",
+      "date": "trade_date",
+      "label": "股票日线",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "calendar": "SSE"
+    },
+    "adjust": {
+      "table": "tushare.stock_adjfactor",
+      "date": "trade_date",
+      "label": "股票复权因子",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "adj_factor"
+      ],
+      "calendar": "SSE"
+    },
+    "capital": {
+      "table": "tushare.stock_dailybasic",
+      "date": "trade_date",
+      "label": "每日市值",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "total_share",
+        "total_mv"
+      ],
+      "calendar": "SSE"
+    },
+    "index": {
+      "table": "tushare.index_factor_pro",
+      "date": "trade_date",
+      "label": "指数日行情",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "close"
+      ],
+      "calendar": "SSE"
+    },
+    "etf": {
+      "table": "tushare.fund_daily",
+      "date": "trade_date",
+      "label": "场内基金行情",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "close"
+      ],
+      "calendar": "SSE"
+    },
+    "etf_factor": {
+      "table": "tushare.fund_adjfactor",
+      "date": "trade_date",
+      "label": "基金复权因子",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "adj_factor"
+      ],
+      "calendar": "SSE"
+    },
+    "shares": {
+      "table": "tushare.fund_share",
+      "date": "trade_date",
+      "label": "场内基金份额",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "fd_share"
+      ],
+      "calendar": "SSE"
+    },
+    "nav": {
+      "table": "tushare.fund_nav",
+      "date": "nav_date",
+      "label": "基金净值",
+      "fields": [
+        "ts_code",
+        "nav_date",
+        "ann_date",
+        "unit_nav",
+        "accum_nav"
+      ],
+      "calendar": "NAV"
+    },
+    "income": {
+      "table": "tushare.fina_income",
+      "date": "ann_date",
+      "label": "利润表原始披露",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "n_income_attr_p"
+      ],
+      "calendar": "disclosure"
+    },
+    "balance": {
+      "table": "tushare.fina_balancesheet",
+      "date": "ann_date",
+      "label": "资产负债表原始披露",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "total_assets"
+      ],
+      "calendar": "disclosure"
+    },
+    "cash": {
+      "table": "tushare.fina_cashflow",
+      "date": "ann_date",
+      "label": "现金流原始披露",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "n_cashflow_act"
+      ],
+      "calendar": "disclosure"
+    },
+    "income_pit": {
+      "table": "pit.pit_income_quarterly",
+      "date": "ann_date",
+      "label": "利润表时点记录",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "data_source",
+        "n_income_attr_p"
+      ],
+      "calendar": "disclosure"
+    },
+    "balance_pit": {
+      "table": "pit.pit_balance_quarterly",
+      "date": "ann_date",
+      "label": "资产负债表时点记录",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "data_source",
+        "tot_assets"
+      ],
+      "calendar": "disclosure"
+    },
+    "cash_pit": {
+      "table": "pit.pit_cashflow_quarterly",
+      "date": "ann_date",
+      "label": "现金流时点记录",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "data_source",
+        "n_cashflow_act"
+      ],
+      "calendar": "disclosure"
+    },
+    "indicators": {
+      "table": "pit.pit_financial_indicators",
+      "date": "ann_date",
+      "label": "时点财务指标",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "data_source",
+        "source_available_date",
+        "roe_excl_ttm"
+      ],
+      "calendar": "disclosure"
+    },
+    "p": {
+      "table": "factors.p_factor",
+      "date": "calc_date",
+      "label": "盈利质量因子",
+      "fields": [
+        "ts_code",
+        "calc_date",
+        "ann_date",
+        "source_available_date",
+        "p_score"
+      ],
+      "calendar": "Friday"
+    },
+    "g": {
+      "table": "factors.g_factor",
+      "date": "calc_date",
+      "label": "增长因子",
+      "fields": [
+        "ts_code",
+        "calc_date",
+        "ann_date",
+        "source_available_date",
+        "g_score"
+      ],
+      "calendar": "Friday"
+    },
+    "rates": {
+      "table": "akshare.macro_bond_rate",
+      "date": "date",
+      "label": "国债利率",
+      "fields": [
+        "country",
+        "term",
+        "date",
+        "yield"
+      ],
+      "calendar": "market"
+    },
+    "cpi": {
+      "table": "tushare.macro_cpi",
+      "date": "month_end_date",
+      "label": "居民消费价格",
+      "fields": [
+        "month_end_date",
+        "nt_yoy"
+      ],
+      "calendar": "release"
+    },
+    "dr007": {
+      "table": "tushare.macro_dr007",
+      "date": "trade_date",
+      "label": "DR007",
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "dr007_pct",
+        "availability_date_proxy"
+      ],
+      "calendar": "market"
+    },
+    "usbill": {
+      "table": "kenfrench.us_bill_monthly_return",
+      "date": "date",
+      "label": "美短债收益",
+      "fields": [
+        "series_id",
+        "date",
+        "value"
+      ],
+      "calendar": "edition"
+    },
+    "holder": {
+      "table": "tushare.stock_holdertrade",
+      "date": "ann_date",
+      "label": "股东增减持",
+      "fields": [
+        "ts_code",
+        "holder_name",
+        "ann_date",
+        "event_key",
+        "change_vol"
+      ],
+      "calendar": "disclosure"
+    }
+  },
+  "nodes": {
+    "close": {
+      "handler": "fetch",
+      "mode": "candidate",
+      "tasks": [
+        "tushare_stock_daily",
+        "tushare_stock_adjfactor",
+        "tushare_stock_dailybasic",
+        "tushare_index_factor_pro",
+        "tushare_index_dailybasic",
+        "csindex_index_performance",
+        "tushare_stock_st",
+        "tushare_stock_blocktrade",
+        "tushare_stock_factor_pro",
+        "tushare_option_daily",
+        "tushare_option_basic",
+        "tushare_cbond_daily",
+        "tushare_index_global",
+        "tushare_stock_dcindex",
+        "tushare_stock_dcdaily"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 1
+    },
+    "financial": {
+      "handler": "fetch",
+      "mode": "candidate",
+      "tasks": [
+        "tushare_stock_holdertrade",
+        "tushare_fina_disclosure",
+        "tushare_fina_balancesheet",
+        "tushare_fina_income",
+        "tushare_fina_cashflow",
+        "tushare_fina_express",
+        "tushare_fina_forecast",
+        "tushare_fina_indicator",
+        "tinysoft_stock_fina_pit_ext"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "finance_pit": {
+      "handler": "pit",
+      "mode": "candidate",
+      "tasks": [
+        "pit_balance_quarterly",
+        "pit_cashflow_quarterly",
+        "pit_income_quarterly",
+        "pit_financial_indicators"
+      ],
+      "requires": [
+        "financial"
+      ],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 5400,
+      "retries": 0
+    },
+    "weekly": {
+      "handler": "factor",
+      "mode": "candidate",
+      "tasks": [
+        "factor_p",
+        "factor_g"
+      ],
+      "requires": [
+        "finance_pit"
+      ],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 5400,
+      "retries": 0
+    },
+    "financial_views": {
+      "handler": "feature",
+      "mode": "candidate",
+      "tasks": [
+        "holdertrade_weekly",
+        "stock_balance_quarterly",
+        "stock_income_quarterly",
+        "stock_cashflow_quarterly"
+      ],
+      "requires": [
+        "finance_pit"
+      ],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 5400,
+      "retries": 0
+    },
+    "macro": {
+      "handler": "fetch",
+      "mode": "candidate",
+      "tasks": [
+        "akshare_macro_bond_rate",
+        "tushare_macro_dr007",
+        "tushare_macro_cpi"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 1
+    },
+    "rates": {
+      "handler": "feature",
+      "mode": "candidate",
+      "tasks": [
+        "macro_rate_daily"
+      ],
+      "requires": [
+        "macro"
+      ],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "margin": {
+      "handler": "fetch",
+      "mode": "specialist",
+      "tasks": [
+        "tushare_fund_csrc_new",
+        "tushare_stock_margin_coll",
+        "tushare_stock_margin_mkt_d",
+        "tushare_stock_margin_mkt_m"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "options": {
+      "handler": "fetch",
+      "mode": "specialist",
+      "tasks": [
+        "tushare_option_factor",
+        "tushare_option_oi_org",
+        "tushare_option_rank_org",
+        "tushare_stock_kpl_member_daily",
+        "tushare_stock_tdx_member_daily",
+        "tushare_stock_ths_member_daily",
+        "tushare_stock_ts_member_daily"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "fund_pool": {
+      "handler": "fetch",
+      "mode": "specialist",
+      "tasks": [
+        "tushare_fund_basic",
+        "tushare_fund_etf_basic",
+        "tushare_fund_manager"
+      ],
+      "requires": [
+        "fund_early"
+      ],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 1
+    },
+    "fund_weekend": {
+      "handler": "fetch",
+      "mode": "specialist",
+      "tasks": [
+        "tushare_fund_portfolio",
+        "tinysoft_fund_stock_holding_detail",
+        "tinysoft_fund_bond_holding_detail",
+        "akshare_fund_overview_em",
+        "akshare_fund_fee_em",
+        "akshare_fund_purchase_em"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "kenfrench": {
+      "handler": "kenfrench",
+      "mode": "specialist",
+      "tasks": [
+        "kenfrench_us_bill_monthly_return"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "overseas": {
+      "handler": "overseas",
+      "mode": "specialist",
+      "tasks": [],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "halt_check": {
+      "handler": "audit",
+      "mode": "read_only",
+      "tasks": [],
+      "requires": [],
+      "source": "tinysoft.127",
+      "max_symbols": 64,
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 120,
+      "retries": 0
+    },
+    "checks": {
+      "handler": "audit",
+      "mode": "read_only",
+      "tasks": [],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "fund_result": {
+      "handler": "curation",
+      "mode": "specialist",
+      "tasks": [],
+      "requires": [
+        "fund_pool"
+      ],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 0
+    },
+    "fund_early": {
+      "handler": "fetch",
+      "mode": "candidate",
+      "tasks": [
+        "tushare_fund_daily",
+        "tushare_fund_nav",
+        "tushare_fund_share",
+        "tushare_fund_adjfactor"
+      ],
+      "requires": [],
+      "fee": "no_new_cost",
+      "policy": "explicit_only",
+      "timeout_seconds": 1800,
+      "retries": 1
+    }
+  },
+  "profiles": {
+    "evening": [
+      "close",
+      "financial_views",
+      "options",
+      "margin"
+    ],
+    "preopen": [
+      "fund_early",
+      "halt_check"
+    ],
+    "morning": [
+      "checks"
+    ],
+    "pool": [
+      "fund_result"
+    ],
+    "weekend": [
+      "weekly",
+      "fund_weekend"
+    ],
+    "overseas": [
+      "kenfrench",
+      "overseas"
+    ],
+    "macro": [
+      "rates"
+    ],
+    "financial": [
+      "financial_views"
+    ],
+    "close": [
+      "close"
+    ],
+    "fund_base": [
+      "fund_early"
+    ],
+    "due": [
+      "checks"
+    ],
+    "watchdog": [
+      "checks"
+    ]
+  }
+}

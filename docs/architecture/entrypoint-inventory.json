@@ -1,8 +1,8 @@
 {
   "task_counts": {
     "factor": 2,
-    "fetch": 222,
-    "pit": 15,
+    "fetch": 237,
+    "pit": 16,
     "processor": 1
   },
   "feature_count": 46,
@@ -584,6 +584,14 @@
       "contract": null
     },
     {
+      "name": "issuer_global_index_valuation_monthly",
+      "module": "alphahome.fetchers.tasks.macro.issuer_valuation_monthly",
+      "type": "fetch",
+      "table": "global_index_valuation_monthly",
+      "source": "issuer",
+      "contract": null
+    },
+    {
       "name": "kenfrench_us_bill_monthly_return",
       "module": "alphahome.fetchers.tasks.macro.allocation_sources",
       "type": "fetch",
@@ -760,6 +768,42 @@
         "manager_class": "alphahome.pit.pit_cashflow_quarterly_manager.PITCashflowQuarterlyManager",
         "audit_entity_keys": [],
         "audit_denominator": "current_listed_stocks"
+      }
+    },
+    {
+      "name": "pit_earnings_revision_monthly",
+      "module": "alphahome.pit.tasks.earnings_revision",
+      "type": "pit",
+      "table": "pit_earnings_revision_monthly",
+      "source": "pit",
+      "contract": {
+        "task_name": "pit_earnings_revision_monthly",
+        "domain": "earnings_revision",
+        "source_tables": [
+          "rawdata.stock_report_rc",
+          "rawdata.index_weight",
+          "rawdata.index_swmember"
+        ],
+        "output_table": "pit.pit_earnings_revision_monthly",
+        "pit_time_key": "obs_date",
+        "primary_keys": [
+          "obs_date",
+          "universe_type",
+          "universe_code"
+        ],
+        "dependencies": [],
+        "supported_modes": [
+          "incremental",
+          "full_backfill",
+          "manual_range",
+          "audit_only"
+        ],
+        "manager_class": "alphahome.pit.pit_earnings_revision_manager.PITEarningsRevisionManager",
+        "audit_entity_keys": [
+          "universe_type",
+          "universe_code"
+        ],
+        "audit_denominator": "matched_index_or_sw_l1_months"
       }
     },
     {
@@ -1786,6 +1830,14 @@
       "contract": null
     },
     {
+      "name": "tushare_fund_csrc_new",
+      "module": "alphahome.fetchers.tasks.fund.tushare_fund_csrc_new",
+      "type": "fetch",
+      "table": "fund_csrc_new",
+      "source": "tushare",
+      "contract": null
+    },
+    {
       "name": "tushare_fund_daily",
       "module": "alphahome.fetchers.tasks.fund.tushare_fund_daily",
       "type": "fetch",
@@ -2066,6 +2118,30 @@
       "contract": null
     },
     {
+      "name": "tushare_option_factor",
+      "module": "alphahome.fetchers.tasks.option.tushare_option_positions",
+      "type": "fetch",
+      "table": "option_factor",
+      "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "tushare_option_oi_org",
+      "module": "alphahome.fetchers.tasks.option.tushare_option_positions",
+      "type": "fetch",
+      "table": "option_oi_org",
+      "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "tushare_option_rank_org",
+      "module": "alphahome.fetchers.tasks.option.tushare_option_positions",
+      "type": "fetch",
+      "table": "option_rank_org",
+      "source": "tushare",
+      "contract": null
+    },
+    {
       "name": "tushare_others_hktradecal",
       "module": "alphahome.fetchers.tasks.others.tushare_others_hktradecal",
       "type": "fetch",
@@ -2210,6 +2286,14 @@
       "contract": null
     },
     {
+      "name": "tushare_stock_kpl_member_daily",
+      "module": "alphahome.fetchers.tasks.stock.tushare_concept_history",
+      "type": "fetch",
+      "table": "stock_kpl_member_daily",
+      "source": "tushare",
+      "contract": null
+    },
+    {
       "name": "tushare_stock_kplconcept",
       "module": "alphahome.fetchers.tasks.stock.tushare_stock_kplconcept",
       "type": "fetch",
@@ -2254,6 +2338,30 @@
       "module": "alphahome.fetchers.tasks.stock.tushare_stock_margin",
       "type": "fetch",
       "table": "stock_margin",
+      "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "tushare_stock_margin_coll",
+      "module": "alphahome.fetchers.tasks.stock.tushare_stock_margin_market",
+      "type": "fetch",
+      "table": "stock_margin_coll",
+      "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "tushare_stock_margin_mkt_d",
+      "module": "alphahome.fetchers.tasks.stock.tushare_stock_margin_market",
+      "type": "fetch",
+      "table": "stock_margin_mkt_d",
+      "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "tushare_stock_margin_mkt_m",
+      "module": "alphahome.fetchers.tasks.stock.tushare_stock_margin_market",
+      "type": "fetch",
+      "table": "stock_margin_mkt_m",
       "source": "tushare",
       "contract": null
     },
@@ -2338,6 +2446,22 @@
       "contract": null
     },
     {
+      "name": "tushare_stock_tdx_member_daily",
+      "module": "alphahome.fetchers.tasks.stock.tushare_concept_history",
+      "type": "fetch",
+      "table": "stock_tdx_member_daily",
+      "source": "tushare",
+      "contract": null
+    },
+    {
+      "name": "tushare_stock_ths_member_daily",
+      "module": "alphahome.fetchers.tasks.stock.tushare_concept_history",
+      "type": "fetch",
+      "table": "stock_ths_member_daily",
+      "source": "tushare",
+      "contract": null
+    },
+    {
       "name": "tushare_stock_thsdaily",
       "module": "alphahome.fetchers.tasks.stock.tushare_stock_thsdaily",
       "type": "fetch",
@@ -2378,6 +2502,14 @@
       "contract": null
     },
     {
+      "name": "tushare_stock_ts_member_daily",
+      "module": "alphahome.fetchers.tasks.stock.tushare_concept_history",
+      "type": "fetch",
+      "table": "stock_ts_member_daily",
+      "source": "tushare",
+      "contract": null
+    },
+    {
       "name": "tushare_stock_weekly",
       "module": "alphahome.fetchers.tasks.stock.tushare_stock_weekly",
       "type": "fetch",
@@ -2402,10 +2534,34 @@
       "contract": null
     },
     {
+      "name": "wind_index_ftm_monthly",
+      "module": "alphahome.fetchers.tasks.index.wind_index_ftm_monthly",
+      "type": "fetch",
+      "table": "index_ftm_monthly",
+      "source": "wind",
+      "contract": null
+    },
+    {
       "name": "wind_macro_global_daily",
       "module": "alphahome.fetchers.tasks.macro.wind_macro_global_daily",
       "type": "fetch",
       "table": "macro_global_daily",
+      "source": "wind",
+      "contract": null
+    },
+    {
+      "name": "wind_p0_observation",
+      "module": "alphahome.fetchers.tasks.macro.wind_p0_observation",
+      "type": "fetch",
+      "table": "p0_observation",
+      "source": "wind",
+      "contract": null
+    },
+    {
+      "name": "wind_p1_observation",
+      "module": "alphahome.fetchers.tasks.macro.wind_p1_observation",
+      "type": "fetch",
+      "table": "p1_observation",
       "source": "wind",
       "contract": null
     },
