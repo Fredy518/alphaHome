@@ -44,6 +44,7 @@ JOBS = {
     "AlphaHome-KenFrench-P0-Monthly": ("kenfrench_p0.py", "French 美国基线"),
     "AlphaHome-Overseas-Laptop": ("alphahome.overseas", "海外扩展本机"),
     "AlphaHome-Governance-early": ("launch.py", "清晨基金补缺、停牌核对"),
+    "AlphaHome-Governance-macro": ("launch.py", "国债利率、DR007 和 CPI 复核补缺及利差视图"),
     "AlphaHome-Governance-repair": ("launch.py", "基金晚到复查、复用停牌证据"),
     "AlphaHome-Governance-report": ("launch.py", "只读晨报"),
     "AlphaHome-Governance-heartbeat": ("launch.py", "晨报时效独立核对"),

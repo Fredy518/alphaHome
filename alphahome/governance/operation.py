@@ -51,7 +51,7 @@ def source_id(project):
     )
 
 
-def host_binding(project):
+def host_binding(project, *, scope="morning"):
     from alphahome import __version__
     from alphahome.common.run_models import target_fingerprint
     from alphahome.common.config_manager import get_database_url
@@ -63,8 +63,13 @@ def host_binding(project):
     validate(cfg, reg)
     with snapshot() as q:
         target = identity(q)
+        if scope == "macro":
+            from .macro_intake import schema
+
+            target = schema(q)
     return dict(
         host=socket.gethostname(),
+        scope=scope,
         version=__version__,
         source=source_id(project),
         config=fingerprint([cfg, reg]),
@@ -81,7 +86,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--bind", action="store_true")
-    parser.add_argument("--action", choices=list(SUPPORTED) + ["preflight"])
+    parser.add_argument("--scope", choices=["morning", "macro"], default="morning")
+    parser.add_argument(
+        "--action", choices=list(SUPPORTED) + ["preflight", "macro", "macro-preview"]
+    )
     parser.add_argument("--expect")
     args = parser.parse_args(argv)
     root = args.state.resolve()
@@ -92,7 +100,7 @@ def main(argv=None):
     if args.bind:
         if args.action or args.expect or binding_file.exists():
             raise ValueError("refuse_implicit_rebind")
-        binding = dict(**host_binding(project), state=str(root))
+        binding = dict(**host_binding(project, scope=args.scope), state=str(root))
         save(binding_file, binding)
         print(fingerprint(binding))
         return 0
@@ -100,12 +108,19 @@ def main(argv=None):
         raise ValueError("missing_action_or_binding")
     logging.disable(logging.CRITICAL)
     try:
-        actual = dict(**host_binding(project), state=str(root))
+        actual = dict(**host_binding(project, scope=args.scope), state=str(root))
         if actual != read(binding_file) or fingerprint(actual) != args.expect:
             raise ValueError("binding_changed")
         if args.action == "preflight":
             return 0
-        result = run(root, args.action, armed=True)
+        if args.scope == "macro":
+            if args.action not in ("macro", "macro-preview"):
+                raise ValueError("action_scope")
+            from .macro_intake import run_macro
+
+            result = run_macro(root, actual["db"], execute=args.action == "macro")
+        else:
+            result = run(root, args.action, armed=True)
         return {"completed": 0, "closed": 0, "passed": 0, "partial": 2, "alert": 3}.get(
             result["state"], 1
         )

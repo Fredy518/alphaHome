@@ -192,13 +192,18 @@ def owners_by_schedule(tasks, windows, activity):
     }
     funds = "AlphaHome-Fund-Pools-Daily"
     from .planning import configuration
-    additive = set(configuration()[0]["nodes"]["fund_early"]["tasks"])
+    nodes = configuration()[0]["nodes"]
+    additive = set(nodes["fund_early"]["tasks"])
+    macro_tasks = set(nodes["macro"]["tasks"] + nodes["rates"]["tasks"])
     result = []
     for task in tasks:
         name = task["name"]
         writers = list(filter(None, task["registered_windows_writers"].split("|")))
         original = bool(writers)
         temporary = task["temporary"] == "True"
+        macro_job = "AlphaHome-Governance-macro"
+        if name in macro_tasks and win.get(macro_job,{}).get("action")=="launch.py":
+            writers.append(macro_job+("/refresh" if name in nodes["rates"]["tasks"] else "/insert_missing"))
         if name in additive:
             for action in ("early", "repair"):
                 job = "AlphaHome-Governance-" + action
