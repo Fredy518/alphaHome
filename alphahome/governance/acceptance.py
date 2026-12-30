@@ -241,8 +241,23 @@ def quality_dependencies(summary):
     return blocked
 
 
+def factor_cutoff(day, scheduled_on=None):
+    from alphahome.factors.date_policy import FactorDatePolicy
+
+    # A market holiday can be a P/G Friday. For historical replays use
+    # only data through the supplied date, never a later Friday.
+    return FactorDatePolicy().automatic_cutoff(scheduled_on or day + timedelta(days=1))
+
+
 def evaluate(
-    root, day, *, include_scope=True, groups=None, source="manual", quality=None
+    root,
+    day,
+    *,
+    include_scope=True,
+    groups=None,
+    source="manual",
+    quality=None,
+    scheduled_on=None,
 ):
     """Run field-level verification without launching jobs, refreshing tables or contacting vendors."""
     if day > now().date():
@@ -252,7 +267,11 @@ def evaluate(
     run_id = "probe_" + uuid.uuid4().hex
     run = Path(root) / "runs" / run_id
     vault = Path(root) / "vault"
-    friday = day - timedelta(days=(day.weekday() - 4) % 7)
+    friday = factor_cutoff(day, scheduled_on)
+    if scheduled_on is not None and (
+        scheduled_on > now().date() or scheduled_on <= day
+    ):
+        raise ValueError("unexpected_schedule_day")
     tests = {
         "equity": v.verify_equity,
         "index": v.verify_index,

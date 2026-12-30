@@ -238,7 +238,13 @@ def verify_reporting(root, cutoff, folder, action, *, quality_fn=quality):
             hard_check_ids=["audit_unavailable"],
             error=type(exc).__name__,
         )
-    report = evaluate(root, cutoff, source=action, quality=summary)
+    report = evaluate(
+        root,
+        cutoff,
+        source=action,
+        quality=summary,
+        scheduled_on=now().date() if action in ("report", "settle") else None,
+    )
     run = root / "runs" / report["run"]
     for name, item in report["results"].items():
         path = run / (name + ".json")

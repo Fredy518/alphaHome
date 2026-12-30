@@ -94,6 +94,15 @@ def test_identity(rows, tmp_path):
         pack(tmp_path, ["id", "x"], ["id"], rows)
 
 
+def test_automatic_friday_includes_market_holidays():
+    from alphahome.governance.acceptance import factor_cutoff
+
+    last_trade = date(2026, 12, 31)
+    assert factor_cutoff(last_trade) == date(2026, 12, 25)
+    assert factor_cutoff(last_trade, date(2027, 1, 4)) == date(2027, 1, 1)
+    assert factor_cutoff(last_trade, date(2027, 1, 1)) == date(2026, 12, 25)
+
+
 def test_early_schedule_guard():
     runtime_guard(STAMP.replace(hour=5), "early")
     for h in [0, 3, 6, 8, 9, 13, 23]:
