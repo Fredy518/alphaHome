@@ -61,6 +61,7 @@ if(d.products){
 }
 const labels={daily:'每日',non_workday:'非工作日',manual_only:'手工',True:'是',False:'否',fetch:'采集',factor:'因子',feature:'特征',processor:'处理',wider:'兼容扩宽',smaller_scale:'小数位减少',smaller_integer_capacity:'整数位减少',same:'一致',db_only:'未声明类型',shared_target:'共表',review_types:'字段类型',local_only:'仅本机',not_in_saved_inventory:'未列入清单',alternate_source:'备选来源',Ready:'就绪',Disabled:'禁用'};
 const display=v=>Object.hasOwn(labels,v)?labels[v]:v||'—';
+for(const job of d.schedule){if(job.code==='267011'){job.last='尚未运行';job.code='待首跑'}else if(job.code==='267009'&&job.state==='Running'){job.code='运行中'}}
 Object.assign(labels,{candidate:'候选接管',specialist:'已有专项',review:'待核查',on_demand:'按需',periodic_review:'低频待核',catalog_only:'实库目录',registered:'已登记',view_route:'查询映射',independent_product:'独立产品',unregistered_review:'未登记待核'});
 let tab=d.products?'products':'tasks',page=0,limit=50;
 $('stamp').textContent='本机只读快照 · '+s.at.slice(0,19).replace('T',' ')+' · '+s.objects+' 个目标对象 · '+s.fields+' 个字段';
@@ -82,7 +83,7 @@ function paint(){
   for(const key of show){
    const cell=txt('td',key==='registered_windows_writers'?(r[key]?'已映射':'—'):display(r[key]));cell.dataset.f=key;
    if(key==='target'&&tab!=='fields'){const link=txt('button',r[key]);link.className='link';link.onclick=()=>select('fields',r[key]);cell.replaceChildren(link)}
-   if(key==='code'&&r.state==='Ready'&&r.code!=='0'||key==='type_status'&&r[key].startsWith('smaller')||key==='reason'&&r[key]==='local_only')cell.className='warn';
+   if(key==='code'&&r.state==='Ready'&&!['0','待首跑'].includes(r.code)||key==='type_status'&&r[key].startsWith('smaller')||key==='reason'&&r[key]==='local_only')cell.className='warn';
    row.append(cell);
   }
   const more=txt('button','详情'),control=document.createElement('td');

@@ -4,6 +4,14 @@ from scripts.validation.operating_inventory import type_status, observation, wri
 import csv
 
 
+def test_never_run_is_not_a_failed_attempt():
+    from scripts.validation.operating_inventory import terminal_failure
+    assert not terminal_failure({"state":"Ready","code":267011})
+    assert not terminal_failure({"state":"Running","code":267009})
+    assert terminal_failure({"state":"Ready","code":1})
+    assert not terminal_failure({"state":"Ready","code":0})
+
+
 def test_distinguish_aliases_capacity_and_scale():
     assert type_status("TIMESTAMPTZ", "timestamp with time zone") == "same"
     assert type_status("varchar(20)", "character varying(30)") == "wider"

@@ -73,6 +73,11 @@ ConvertTo-Json -InputObject $items -Compress
 """
 
 
+def terminal_failure(job):
+    # SCHED_S_TASK_HAS_NOT_RUN is normal immediately after registration.
+    return job["state"] == "Ready" and job["code"] not in (0, 0x41303)
+
+
 def inventory_windows():
     payload = subprocess.check_output(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", PS], timeout=50
@@ -478,8 +483,9 @@ def main():
         enabled=sum(j["state"] != "Disabled" for j in win),
         unmatched_actions=[j["task"] for j in win if not j["matched"]],
         failed_last=[
-            j["task"] for j in win if j["state"] == "Ready" and j["code"] != 0
+            j["task"] for j in win if terminal_failure(j)
         ],
+        not_yet_run=[j["task"] for j in win if j["code"]==0x41303],
         explicit_fetch_targets=sum(
             bool(t["registered_windows_writers"]) for t in fetch
         ),
