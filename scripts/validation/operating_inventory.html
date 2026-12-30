@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>AlphaHome · 采集、字段与调度</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.6 "Microsoft YaHei UI",sans-serif;background:#f5f7f8;color:#20334b}
+main{max-width:1570px;margin:auto;padding:24px 3.3%}header{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+h1{font-size:24px;margin:0;letter-spacing:.01em}small{color:#506780;font-size:13px}#flag{color:#80531f}nav,.bar,footer{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+nav{margin:22px 0 14px}button,input{font:inherit;padding:7px 13px;border:1px solid #cad5dc;border-radius:7px;background:white;color:inherit}
+button{cursor:pointer}button:hover,button:focus{border-color:#087974}button[aria-pressed=true]{color:white;background:#095e5c;border-color:#095e5c}button:disabled{opacity:.45;cursor:auto}
+input{min-width:210px;flex:1}section{border:1px solid #d4dfe4;background:white;border-radius:10px;overflow:auto;max-height:66vh}
+table{border-spacing:0;width:100%;text-align:left;font-variant-numeric:tabular-nums}th,td{padding:9px 12px;vertical-align:top;border-bottom:1px solid #e7ecef;min-width:85px;max-width:430px;overflow-wrap:anywhere}
+th{position:sticky;top:0;white-space:nowrap;background:#e5edef;color:#38536b}td:first-child{color:#005f5c;font-weight:600;min-width:195px}
+tr:nth-child(even){background:#f8fafb}tr:hover{background:#effaf8}td.warn{color:#9c441e;font-weight:600}#hint{margin:10px 0;color:#526778}
+footer{justify-content:flex-end;margin-top:10px}#result{margin-right:auto}button.link{background:none;color:#00605c;padding:0;text-align:left;border:0;text-decoration:underline;overflow-wrap:anywhere}
+td{font-size:13px}td:first-child{min-width:204px}td button{font-size:13px}td .link{max-width:250px}
+td:last-child{min-width:60px;width:62px}td:last-child button{font-size:12px;padding:3px 7px}
+td[data-f=target],td[data-f=product]{min-width:195px}td[data-f=description],td[data-f=boundary]{min-width:180px}
+td[data-f=column]{min-width:126px}td[data-f=code],td[data-f=temporary],td[data-f=unit]{min-width:54px}
+.detail td{color:#244565!important;font-weight:400!important;background:#edf4f8}
+.detail dl{display:grid;grid-template-columns:120px 1fr;gap:5px 10px;margin:3px 0 3px 4px;max-width:940px}
+dt{font-weight:bold}dd{margin:0}td[data-f=registered_windows_writers]{width:120px}
+</style>
+<main>
+<header><div><h1>AlphaHome · 数据管理台账</h1><small id="stamp"></small></div><div id="flag"></div></header>
+<nav id="tabs" aria-label="目录"></nav>
+<div class="bar"><input id="search" type="search" aria-label="检索" placeholder="输入任务、表、字段、来源或状态，多个词以空格分隔"><button id="clear">清空</button></div>
+<p id="hint"></p>
+<section><table><thead id="head"></thead><tbody id="body"></tbody></table></section>
+<footer><span id="result" aria-live="polite"></span><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer>
+</main>
+<script id="inventory" type="application/json">/*INVENTORY*/</script>
+<script>
+const $=id=>document.getElementById(id);
+const d=JSON.parse($('inventory').textContent), s=d.summary;
+const specs={
+ tasks:['生产任务','GUI 频率只决定点击更新时选哪些任务。常设写入仅列已映射的 Windows 专项，点击目标表可查字段。',
+ {name:'任务或配方',target:'目标表',kind:'类别',gui:'GUI 规则',registered_windows_writers:'已识别常设写入',temporary:'限时观察',declared_key:'声明键',date_column:'日期列',rawdata_parents:'查询上游',review:'复核项',description:'说明',source_module:'模块'}],
+ fields:['字段字典','空白表示尚未登记。字段类型差异是复核线索，不能单独证明历史数值已经损失。',
+ {target:'对象',column:'字段',meaning:'业务含义',unit:'单位',boundary:'使用边界',actual_type:'实库类型',declared_type:'代码类型',type_status:'类型核对',in_declared_key:'键列',is_time_key:'时间列',db_comment:'库内注释',declared_comment:'代码注释',producers:'生产者'}],
+ schedule:['定时任务','本机 Windows 快照。禁用任务不计作在运行。退出码只对应上次调度，核对数据要看业务回执。',
+ {task:'任务',purpose:'职责',state:'注册状态',trigger:'触发规则',last:'上次执行',code:'退出码',next:'下次时间',mode:'登录方式',matched:'入口匹配',action:'程序入口'}],
+ extensions:['海外分组','按数据产品和区块展开。rows 是区块行数；空日期见原始版本说明。JKP 仅限非商业研究。',
+ {product:'产品',group:'分组',section:'区块 / 版本',frequency:'频率',measure:'口径',from:'首期',to:'末期',rows:'行数',fields:'字段',nulls:'空值'}],
+ rawdata:['数据来源','只展示数据库的直接依赖。多级视图和特殊业务逻辑要继续查上游。',
+ {object:'rawdata 对象',parents:'直接上游',columns:'字段数'}],
+ reviews:['待复核','alternate_source 是备选来源，shared_target 是多任务共表。local_only 是与指定发布版相比的本机新增项。',
+ {reason:'原因',name:'任务',target:'目标表',details:'细节'}]
+};
+const compact={tasks:'name target description kind gui registered_windows_writers temporary',fields:'target column meaning unit boundary actual_type type_status',schedule:'task purpose state trigger last code next',extensions:'product group section frequency measure from to rows',rawdata:'object parents columns',reviews:'reason name target details'};
+const labels={daily:'每日',non_workday:'非工作日',manual_only:'手工',True:'是',False:'否',fetch:'采集',factor:'因子',feature:'特征',processor:'处理',wider:'兼容扩宽',smaller_scale:'小数位减少',smaller_integer_capacity:'整数位减少',same:'一致',db_only:'未声明类型',shared_target:'共表',review_types:'字段类型',local_only:'仅本机',not_in_saved_inventory:'未列入清单',alternate_source:'备选来源',Ready:'就绪',Disabled:'禁用'};
+const display=v=>Object.hasOwn(labels,v)?labels[v]:v||'—';
+let tab='tasks',page=0,limit=50;
+$('stamp').textContent='本机只读快照 · '+s.at.slice(0,19).replace('T',' ')+' · '+s.objects+' 个目标对象 · '+s.fields+' 个字段';
+$('flag').textContent=s.windows?'已启用 '+s.enabled+' 项 · 上次非零退出 '+s.failed_last.length+' 项':'未读取 Windows 调度';
+const txt=(tag,val)=>{const e=document.createElement(tag);e.textContent=val;return e};
+function select(k,q=''){tab=k;page=0;$('search').value=q;paint()}
+for (const [k,v] of Object.entries(specs)){let b=txt('button',v[0]+' '+d[k].length);b.dataset.key=k;b.onclick=()=>select(k);$('tabs').append(b)}
+function paint(){
+ for(const b of $('tabs').children)b.setAttribute('aria-pressed',String(b.dataset.key===tab));
+ const words=$('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ const rows=d[tab].filter(r=>{let line=Object.values(r).flatMap(v=>[v,display(v)]).join(' ').toLowerCase();return words.every(w=>line.includes(w))});
+ const total=Math.max(1,Math.ceil(rows.length/limit));page=Math.min(total-1,Math.max(0,page));
+ const [,hint,cols]=specs[tab];$('hint').textContent=hint;
+ const show=compact[tab].split(' '),extra=Object.keys(cols).filter(k=>!show.includes(k));
+ const tr=document.createElement('tr');for(const key of show)tr.append(txt('th',cols[key]));tr.append(txt('th','更多'));$('head').replaceChildren(tr);
+ $('body').replaceChildren();
+ for(const r of rows.slice(page*limit,(page+1)*limit)){
+  const row=document.createElement('tr');
+  for(const key of show){
+   const cell=txt('td',key==='registered_windows_writers'?(r[key]?'已映射':'—'):display(r[key]));cell.dataset.f=key;
+   if(key==='target'&&tab!=='fields'){const link=txt('button',r[key]);link.className='link';link.onclick=()=>select('fields',r[key]);cell.replaceChildren(link)}
+   if(key==='code'&&r.state==='Ready'&&r.code!=='0'||key==='type_status'&&r[key].startsWith('smaller')||key==='reason'&&r[key]==='local_only')cell.className='warn';
+   row.append(cell);
+  }
+  const more=txt('button','详情'),control=document.createElement('td');
+  control.append(more);row.append(control);$('body').append(row);
+  more.setAttribute('aria-expanded','false');
+  more.onclick=()=>{if(more.getAttribute('aria-expanded')==='true'){row.nextElementSibling.remove();more.textContent='详情';more.setAttribute('aria-expanded','false');return;}
+    const detail=document.createElement('tr'),cell=document.createElement('td'),list=document.createElement('dl');
+    detail.className='detail';cell.colSpan=show.length+1;
+    for(const f of [...show,...extra])list.append(txt('dt',cols[f]),txt('dd',r[f]||'—'));
+    cell.append(list);detail.append(cell);row.after(detail);more.textContent='收起';more.setAttribute('aria-expanded','true');
+  };
+ }
+ $('body').parentElement.parentElement.scrollTop=0;
+ $('result').textContent=rows.length+' 条匹配';$('page').textContent=(page+1)+' / '+total;$('prev').disabled=page===0;$('next').disabled=page+1>=total;
+}
+$('prev').onclick=()=>{page--;paint()};$('next').onclick=()=>{page++;paint()};$('clear').onclick=()=>select(tab);
+$('search').oninput=()=>{page=0;paint()};paint();
+</script>
+</html>

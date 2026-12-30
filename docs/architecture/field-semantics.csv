@@ -1,0 +1,34 @@
+target,column,meaning,unit,boundary
+tushare.stock_daily,open,开盘价,元,原始报价；归一化面值需同步复权因子口径
+tushare.stock_daily,high,日内最高价,元,原始报价
+tushare.stock_daily,low,日内最低价,元,原始报价
+tushare.stock_daily,close,收盘价,元,原价与同日复权因子配对；不得直接混用天软归一价
+tushare.stock_daily,pre_close,昨收参考价,元,除权时与上一交易日收盘可不同
+tushare.stock_daily,volume,日成交量,手,与天软股数对照乘100；盘后成交单列
+tushare.stock_daily,amount,日成交额,千元,与天软元口径对照乘1000；异常跳变需联查成交量和价格
+tushare.stock_daily,pct_chg,当日涨跌幅,百分数,计算收益前除100
+tushare.stock_adjfactor,adj_factor,复权因子,倍数,原始价格配原始因子；早期面值归一后不能重复计入
+tushare.stock_blocktrade,volume,大宗交易成交量,万股,按股数比较乘10000
+tushare.stock_blocktrade,amount_exact,大宗交易金额原精度,万元,核对成交时优先使用原精度列
+tushare.stock_blocktrade,print_no,同组交易序号,序号,避免交易记录因同键被吞并；按任务复合键选择
+tushare.stock_dailybasic,total_share,总股本,万股,股本变动按生效日和资料可知日分别处理
+tushare.stock_dailybasic,float_share,流通股本,万股,注意与自由流通股本区分
+tushare.stock_dailybasic,total_mv,总市值,万元,与总股本及收盘价核对
+tushare.stock_dailybasic,circ_mv,流通市值,万元,与流通股本及收盘价核对
+tushare.stock_holdertrade,event_key,披露事件身份键,标识,同一公告可能对应多笔事件
+tushare.stock_holdertrade,ann_date,公告日期,日期,不得把变动起点当作公告可知日
+tushare.fina_income,n_income_attr_p,归母净利润,元,累计口径；读取当时可见版本后再拆单季
+tushare.fina_balancesheet,total_assets,总资产,元,期末存量；保留晚披露修订版本
+tushare.fina_cashflow,n_cashflow_act,经营现金流净额,元,累计口径；不得以其他指标回填
+tushare.fina_cashflow,free_cashflow,供应商自由现金流,元,不能直接用FCFF或经营净现金流减资本开支代填
+pit.pit_income_quarterly,ann_date,公开可知日,日期,正式报告按原公告和实际公告较晚者；重构口径不代表系统首收
+pit.pit_income_quarterly,data_source,利润数据来源,枚举,报告、快报与预告须分别处理；禁止使用未来公告补值
+pit.pit_income_quarterly,n_income_attr_p,归母净利润单季口径,元,核对来源及转换状态；前季累计重述会影响相邻季度拆分
+pit.pit_financial_indicators,ann_date,指标可知日,日期,检查父报表版本及来源可得时间
+factors.p_factor,calc_date,P 因子截面日,日期,自然周五截面；交易执行时间另判
+factors.g_factor,calc_date,G 因子截面日,日期,自然周五截面；检查与 P 同日对齐
+massive.stock_us_daily,trade_date,美股交易日,日期,按纽约市场已完成交易日
+massive.stock_us_daily,observed_at,本机观察时间,时间戳,供应商日期不能代替实收时间
+kenfrench.us_bill_monthly_return,value,美国短期国库券月收益,百分数,FF3 RF 月末标记；与拼接利率分开
+kenfrench.us_bill_monthly_return,date,收益所属月份,自然月末,不代表源文件发布日期
+tinysoft.stock_margin,rzye,融资余额,待核,与同名 Tushare 源分开；rawdata 默认上游为 Tushare

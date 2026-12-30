@@ -12,4 +12,4 @@ try:
 except PackageNotFoundError:
     __version__ = "unknown"
 
-__all__ = ["gui", "fetchers", "factors", "pit", "overseas"]
+__all__ = ["gui", "fetchers", "factors", "pit", "overseas", "governance"]

@@ -1,6 +1,6 @@
 # 生产入口与维护权威
 
-截至 2026-12-15，AlphaHome 注册了 240 个任务，包括 222 个采集、15 个 PIT、2 个因子和 1 个沿用 `processor` 标签的映射任务。Features 另有 46 个注册配方。运行 `python scripts/generate_entrypoint_inventory.py --output docs/architecture/entrypoint-inventory.json` 可重新生成包含名称、源表、目标和合同的[机器可读清单](entrypoint-inventory.json)。
+v1.3.0 的干净源码注册 252 个任务，包括 233 个采集、16 个 PIT、2 个因子和 1 个沿用 `processor` 标签的映射任务。Features 另有 46 个注册配方。这里的[机器可读清单](entrypoint-inventory.json)按发布源码生成。仅在对应干净检出中运行 `python scripts/generate_entrypoint_inventory.py --output docs/architecture/entrypoint-inventory.json` 更新它。工作区实测、字段字典、定时任务和差异另见[运行管理复盘](operating-model-1.3.md)。注册或 GUI 可选不表示已定时执行。
 
 | 领域 | 正式入口 | 契约与写入范围 |
 |---|---|---|
