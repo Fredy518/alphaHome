@@ -397,7 +397,8 @@ class FactorCoordinator:
         first_g = min(first_existing or start, start) if contract.task_name == "factor_g" else None
         dirty_start = self.repository.dirty_start_date(contract, previous_for_task, first_g_date=first_g)
         dirty: List[date] = []
-        if dirty_start:
+        # A later disclosure does not affect any Friday in this run. Keep prior gaps and recoveries.
+        if dirty_start and dirty_start <= effective_end:
             dirty = FactorDatePolicy.fridays(max(dirty_start, start), effective_end)
         return sorted(recovered.union(missing, dirty))
 

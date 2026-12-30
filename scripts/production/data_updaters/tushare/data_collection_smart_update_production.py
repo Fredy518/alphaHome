@@ -701,9 +701,27 @@ class DataCollectionProductionUpdater:
                         quality = await check_recent_statements(self.db_manager)
                     except Exception as exc:
                         quality = {"status": "unavailable", "error_type": type(exc).__name__}
+                    if (TASKS.issubset(fetch_tasks) and quality.get("revision_requests")
+                            and not (self.stop_event and self.stop_event.is_set())):
+                        from alphahome.common.financial_late import recover_recent
+                        try:
+                            recovery = await recover_recent(
+                                self.db_manager, quality["revision_requests"], UnifiedTaskFactory,
+                                datetime.strptime(quality["end"], "%Y-%m-%d").date(), self.stop_event,
+                            )
+                            self.batch_outcome["financial_late_replay"] = recovery
+                            if recovery["counts"].get("inserted"):
+                                quality = await check_recent_statements(self.db_manager)
+                        except Exception as exc:
+                            self.batch_outcome.setdefault("financial_late_replay", {}).update(
+                                status="review", error_type=type(exc).__name__
+                            )
+                            logger.warning("财务更正复核未完成，保留待核清单 %s", type(exc).__name__)
                     self.batch_outcome["financial_quality"] = quality
                     if quality["status"] != "matched":
-                        logger.warning("财务三表对照需复核 %s", quality)
+                        logger.warning("财务三表对照需复核 %s，待核版本 %s",
+                                       quality.get("counts", quality["status"]),
+                                       len(quality.get("revision_requests", [])))
                 today = datetime.now().date()
                 if (today.weekday() == 4 and self.trigger_origin != "manual"
                         and SOURCE_TASKS.issubset(fetch_tasks) and self.receipt_dir is not None
