@@ -23,6 +23,25 @@ def task_receipt(result: Mapping[str, Any]) -> dict[str, Any]:
     payload = result.get("result")
     payload = payload if isinstance(payload, Mapping) else result
     record = {"task_name": result.get("task_name"), "status": result.get("status")}
+    if record["task_name"] == "tinysoft_stock_fina_pit_ext":
+        if isinstance(payload.get("validation"), bool):
+            record["validation"] = payload["validation"]
+        for key in ("skipped_symbol_count", "pit_fetch_errors"):
+            if type(payload.get(key)) is int and payload[key] >= 0:
+                record[key] = payload[key]
+        samples = payload.get("pit_fetch_samples")
+        if isinstance(samples, list):
+            record["pit_fetch_samples"] = [
+                {key: item[key] for key in ("table_id", "first_code", "last_code", "symbol_count", "reason")}
+                for item in samples[:10]
+                if isinstance(item, Mapping)
+                and type(item.get("table_id")) is int
+                and type(item.get("symbol_count")) is int
+                and item["symbol_count"] > 0
+                and item.get("reason") in ("authentication", "rate_limited", "transient", "provider_error")
+                and all(isinstance(item.get(k), str) and re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", item[k])
+                        for k in ("first_code", "last_code"))
+            ]
     for key in ("attempts", "execution_time"):
         value = result.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):

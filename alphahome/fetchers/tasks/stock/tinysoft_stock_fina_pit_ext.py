@@ -18,7 +18,9 @@ from typing import Any, Dict, Iterable, List, Optional
 import pandas as pd
 
 from ....common.constants import UpdateTypes
+from ....common.collection_retry import NonRetryableCollectionError, is_transient_collection_error
 from ...sources.tinysoft import TinySoftTask
+from ...sources.tinysoft.tinysoft_api import TinySoftAuthError, TinySoftRateLimitError
 from ...sources.tushare.batch_utils import normalize_date_range
 from ....common.task_system.task_decorator import task_register
 from .tinysoft_stock_minute import (
@@ -47,7 +49,7 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
     default_cycle = "日线"
     default_symbol_batch_size = 30
     default_smart_symbol_batch_size = 120
-    default_skip_failed_symbols = True
+    default_skip_failed_symbols = False
     default_use_config_symbols = False
     default_symbols: List[str] = []
     default_symbol_source_tables = ["tushare.stock_basic", "rawdata.stock_basic"]
@@ -492,6 +494,24 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
         )
         return final_batches
 
+    async def _pre_execute(self, stop_event=None, **kwargs):
+        self._pit_fetch_issues = []
+        self._pit_provider_blocked = False
+        await super()._pre_execute(stop_event=stop_event, **kwargs)
+
+    def _with_diagnostics(self, result):
+        issues = getattr(self, "_pit_fetch_issues", [])
+        result["pit_fetch_errors"] = len(issues)
+        result["pit_fetch_samples"] = issues[:10]
+        return result
+
+    def _handle_error(self, error):
+        return self._with_diagnostics(super()._handle_error(error))
+
+    async def _post_execute(self, result, stop_event=None, **kwargs):
+        await super()._post_execute(result, stop_event=stop_event, **kwargs)
+        self._with_diagnostics(result)
+
     async def fetch_batch(self, params: Dict[str, Any], stop_event=None) -> Optional[pd.DataFrame]:
         symbol_pairs = params.get("symbol_pairs")
         if not isinstance(symbol_pairs, list) or not symbol_pairs:
@@ -501,13 +521,8 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
         finance_source = str(params.get("finance_source") or "unknown").strip() or "unknown"
         metric_defs = self._normalize_metric_defs(params.get("metric_defs"))
 
-        skip_failed_symbols = self._parse_bool(
-            params.get(
-                "skip_failed_symbols",
-                self.task_specific_config.get("skip_failed_symbols", self.default_skip_failed_symbols),
-            ),
-            default=self.default_skip_failed_symbols,
-        )
+        if getattr(self, "_pit_provider_blocked", False):
+            raise NonRetryableCollectionError("Tinysoft PIT provider unavailable for this run")
         timeout_ms = self._parse_positive_int(
             params.get("timeout_ms", self.query_timeout_ms),
             self.query_timeout_ms,
@@ -523,11 +538,35 @@ class TinySoftStockFinaPitExtTask(TinySoftTask):
 
         where_clause = self._build_where_clause(params.get("start_date"))
 
+        # A legitimate empty disclosure window can coexist with a failed
+        # request. Never convert the latter to a successful partial payload.
+        def record_failure(exc, pairs):
+            if isinstance(exc, TinySoftAuthError):
+                reason = "authentication"
+            elif isinstance(exc, TinySoftRateLimitError):
+                reason = "rate_limited"
+            else:
+                reason = "transient" if is_transient_collection_error(exc) else "provider_error"
+            if not hasattr(self, "_pit_fetch_issues"):
+                self._pit_fetch_issues = []
+            self._pit_fetch_issues.append({
+                "table_id": table_id,
+                "first_code": pairs[0]["ts_code"],
+                "last_code": pairs[-1]["ts_code"],
+                "symbol_count": len(pairs),
+                "reason": reason,
+            })
+            if reason in ("authentication", "rate_limited"):
+                # The provider client has already applied its Retry-After policy.
+                self._pit_provider_blocked = True
+                raise NonRetryableCollectionError("Tinysoft PIT " + reason) from exc
+
         combined = await self.fetch_infotable_for_symbol_pairs(
             table_id=table_id,
             symbol_pairs=symbol_pairs,
             where_clause=where_clause,
-            skip_failed_symbols=skip_failed_symbols,
+            skip_failed_symbols=False,
+            strict_error_handler=record_failure,
             service=use_service,
             timeout_ms=timeout_ms,
             stop_event=stop_event,

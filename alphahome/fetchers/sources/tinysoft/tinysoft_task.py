@@ -14,7 +14,7 @@ import abc
 import asyncio
 import inspect
 from datetime import date
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import pandas as pd
 
@@ -262,6 +262,7 @@ class TinySoftTask(FetcherTask, abc.ABC):
         stop_event: Optional[asyncio.Event] = None,
         enable_batch: bool = True,
         error_label: str = "Tinysoft",
+        strict_error_handler: Optional[Callable[[Exception, List[Dict[str, str]]], None]] = None,
     ) -> Optional[pd.DataFrame]:
         """Fetch InfoTable rows for a symbol batch, preferring one multi-stock call."""
         valid_pairs: List[Dict[str, str]] = []
@@ -299,6 +300,11 @@ class TinySoftTask(FetcherTask, abc.ABC):
                     error_label,
                 )
             except Exception as e:
+                # Complete financial batches must reach the fetcher's cancellable
+                # retry loop, not fan out into a request per stock on an outage.
+                if strict_error_handler is not None and not isinstance(e, NotImplementedError):
+                    strict_error_handler(e, valid_pairs)
+                    raise
                 self.logger.warning("%s 批量拉取失败，将回退逐标的查询: %s", error_label, e)
 
         merged_frames: List[pd.DataFrame] = []
@@ -320,6 +326,9 @@ class TinySoftTask(FetcherTask, abc.ABC):
                     stop_event=stop_event,
                 )
             except Exception as e:
+                if strict_error_handler is not None:
+                    strict_error_handler(e, [pair])
+                    raise
                 if not skip_failed_symbols:
                     raise
                 self._record_skipped_symbol(ts_code, e)
