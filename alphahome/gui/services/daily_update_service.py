@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 
 from ...common.collection_receipt import terminal_receipt_missing
 from ...common.logging_utils import get_logger
-from ...common.run_models import fingerprint
+from ...common.run_models import fingerprint, target_fingerprint
+from ...governance.dependencies import DependencyGraph, KINDS, receipt_failures
 from ...common.task_system import UnifiedTaskFactory
 from ...curation import etf_candidate_monthly_maintenance as candidate_maintenance
 from ...curation import etf_usable_pool as usable_pool
@@ -684,7 +685,21 @@ async def build_daily_update_plan(
     for position, group in enumerate(groups, start=1):
         group["order"] = position
 
+    dependency_graph = DependencyGraph()
+    dependency_hash = dependency_graph.digest
+    try:
+        dependency_graph.verify_contracts(
+            {name: cls.contract for name, cls in pit_task_classes.items()},
+            {name: cls.contract for name, cls in UnifiedTaskFactory.get_tasks_by_type("factor").items()},
+            recipes,
+        )
+        contracts_match = True
+    except (AttributeError, TypeError, ValueError) as exc:
+        logger.warning("当前注册任务与依赖定义不一致，禁止缩小阻断范围 (%s)", type(exc).__name__)
+        contracts_match = False
     policy_payload = {
+        "dependency_hash": dependency_hash,
+        "contracts_match": contracts_match,
         "as_of_date": day.isoformat(),
         "is_workday": is_workday,
         "groups": [
@@ -708,6 +723,8 @@ async def build_daily_update_plan(
         "day_type": "交易日" if is_workday else "非交易日",
         "calendar_source": calendar_source,
         "policy_hash": fingerprint(policy_payload),
+        "dependency_hash": dependency_hash,
+        "contracts_match": contracts_match,
         "groups": groups,
         "publication_note": (
             "ETF/LOF候选池仅研究候选且无资金/下单权限；"
@@ -771,8 +788,25 @@ async def _run_collection(
         status = "cancelled"
     elif success and missing:
         status = "partial_success"
+    # A failed batch is still a failure. Only its own confirmed terminal
+    # receipt can justify narrower isolation; progress callbacks cannot.
+    scoped = None
+    if not success and not cancelled and not missing and updater.receipt_recorded:
+        try:
+            record = json.loads(Path(updater.receipt_path).read_text(encoding="utf-8-sig"))
+            if (record["run_id"] == updater.run_id
+                    and record["finished_at"] == updater._receipt_finished_at
+                    and record["target_fingerprint"] == target_fingerprint(db_manager.connection_string)
+                    and fingerprint(record["batch_outcome"]) == fingerprint(updater.batch_outcome)):
+                failed = receipt_failures(record, names)
+                if failed:
+                    scoped = {"failed": sorted(failed), "run_id": updater.run_id,
+                              "receipt_hash": fingerprint(record)}
+        except (AttributeError, OSError, KeyError, TypeError, ValueError):
+            logger.warning("采集终态回执无法绑定本轮，按整组失败处理")
     return {
         "status": status,
+        "failure_scope": scoped,
         "collection_success": success,
         "receipt_recorded": updater.receipt_recorded,
         "receipt_error": updater.receipt_error,
@@ -996,6 +1030,46 @@ def _failed_dependency_labels(
     return failures
 
 
+def _pit_failure_scope(result, selected):
+    """Use only complete, same-plan outcomes. Unlabelled errors stay global."""
+    rows = result.get("results")
+    if not result.get("plan_hash") or not isinstance(rows, list) or not rows:
+        return None
+    by_task = {}
+    for row in rows:
+        if (not isinstance(row, dict) or not row.get("task")
+                or row.get("plan_hash") != result["plan_hash"] or row["task"] in by_task
+                or row.get("status") in (None, "cancelled", "unknown")
+                or row.get("commit_state") == "ambiguous"):
+            return None
+        by_task[row["task"]] = row["status"]
+    if set(selected) != set(by_task):
+        return None
+    return {name for name, status in by_task.items() if status not in GOOD_TASK_STATUSES}
+
+
+async def _isolate_failure(db_manager, graph, group, result):
+    if group["key"] == "collection":
+        scope = result.get("failure_scope")
+        roots = set(scope["failed"]) if scope else set()
+        # The close is the audited scope. Other providers retain their
+        # domain gates until their non-factory consumers have been mapped.
+        if not roots or not roots <= graph.financial:
+            return set()
+    elif group["key"] == "pit":
+        roots = _pit_failure_scope(result, group.get("eligible_task_names", group["task_names"]))
+        if not roots or not roots <= graph.compute:
+            return set()
+    else:
+        return set()
+    try:
+        await graph.verify_database(db_manager)
+    except Exception as exc:
+        logger.warning("无法确认数据依赖，保留整组阻断 (%s)", type(exc).__name__)
+        return set()
+    return roots
+
+
 async def handle_get_daily_update_plan(
     db_manager: Any, as_of_date: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -1074,6 +1148,11 @@ async def handle_run_daily_update(
 
         total_groups = len(_cached_plan["groups"])
         groups_by_key = {group["key"]: group for group in _cached_plan["groups"]}
+        graph = DependencyGraph()
+        if _cached_plan.get("dependency_hash", graph.digest) != graph.digest:
+            raise ValueError("dependency_plan_drift")
+        isolated_domains = set()
+        failed_tasks = set()
         for group in _cached_plan["groups"]:
             if group["status"] in {"blocked", "skipped_policy"}:
                 if group["status"] == "blocked":
@@ -1086,9 +1165,20 @@ async def handle_run_daily_update(
                 group["action"] = "收到停止信号，未启动"
                 _send("DAILY_UPDATE_STAGE_UPDATE", group)
                 continue
-            dependency_failures = _failed_dependency_labels(
-                group, groups_by_key, failed_domains
+            key = group["key"]
+            names = group.get("task_names", [])
+            known = key in KINDS and bool(names) and all(
+                graph.registry.get(n, {}).get("kind") == KINDS[key] for n in names
             )
+            # Non-factory products keep their existing admission rules. The
+            # independent comparison feed is not a production input to them.
+            independent_product = key in {
+                "fundpos", "etf_candidate_monthly", "etf_usable_pool", "etf_usable_pool_monthly",
+                offfund_maintenance.TASK_NAME, industry_automation.LIBRARY_TASK, industry_automation.CLUSTER_TASK,
+            }
+            bypass = known or (independent_product and failed_tasks == {"tinysoft_stock_fina_pit_ext"})
+            gates = {k:v for k,v in failed_domains.items() if not bypass or k not in isolated_domains}
+            dependency_failures = _failed_dependency_labels(group, groups_by_key, gates)
             if dependency_failures:
                 group["status"] = "blocked"
                 group["blocked_by"] = dependency_failures
@@ -1101,14 +1191,36 @@ async def handle_run_daily_update(
                 _send("DAILY_UPDATE_STAGE_UPDATE", group)
                 continue
 
+            eligible, blocked = names, {}
+            if known and failed_tasks:
+                eligible, blocked = graph.partition(eligible, failed_tasks)
+                group.update(eligible_task_names=eligible, blocked_tasks=blocked)
+                if blocked and not eligible:
+                    group["status"] = "blocked"
+                    group["blocked_by"] = sorted({n for names in blocked.values() for n in names})
+                    group["action"] = "依赖未通过，暂停本组：" + ", ".join(group["blocked_by"])
+                    failed_groups += 1
+                    failed_domains[key] = group["label"]
+                    isolated_domains.add(key)
+                    _send("DAILY_UPDATE_STAGE_UPDATE", group)
+                    continue
             group["status"] = "running"
-            group["action"] = f"正在更新 {group['run_count']} 个任务"
+            group["action"] = f"正在更新 {len(eligible) if blocked else group['run_count']} 个任务"
             _send("DAILY_UPDATE_STAGE_UPDATE", group)
             _log(f"[{group['order']}/{total_groups}] {group['label']} 开始")
             try:
-                result = await _execute_group(group, db_manager, _stop_event, day)
+                dispatch = dict(group, task_names=eligible, run_count=len(eligible)) if blocked else group
+                result = await _execute_group(dispatch, db_manager, _stop_event, day)
                 group["result"] = result
-                if _result_is_success(result):
+                if blocked and _result_is_success(result):
+                    result = {**result, "executed_status": result["status"],
+                              "status":"partial_success", "blocked_tasks":blocked}
+                    group["result"] = result
+                    group["status"] = "partial_success"
+                    failed_groups += 1
+                    failed_domains[key] = group["label"]
+                    isolated_domains.add(key)
+                elif _result_is_success(result):
                     group["status"] = "success"
                     completed_groups += 1
                 elif result.get("status") == "cancelled":
@@ -1116,12 +1228,22 @@ async def handle_run_daily_update(
                     cancelled_groups += 1
                     failed_domains[group["key"]] = group["label"]
                 else:
+                    roots = (await _isolate_failure(db_manager, graph, group, result)
+                             if _cached_plan.get("contracts_match") is True else set())
+                    if roots:
+                        failed_tasks.update(roots)
+                        isolated_domains.add(key)
+                        group["isolated_failures"] = sorted(roots)
                     group["status"] = (
                         result["status"] if result.get("status") in {"awaiting_codex_review", "partial_success"} else "error"
                     )
                     failed_groups += 1
                     failed_domains[group["key"]] = group["label"]
                 group["action"] = _format_result(group, result)
+                if blocked:
+                    group["action"] += "，依赖未通过：" + ", ".join(sorted(blocked))
+                if group.get("isolated_failures"):
+                    group["action"] += "，已隔离：" + ", ".join(group["isolated_failures"])
             except Exception as exc:  # noqa: BLE001 - continue independent domains
                 logger.error("%s 更新失败: %s", group["label"], exc, exc_info=True)
                 group["status"] = "error"
@@ -1147,6 +1269,7 @@ async def handle_run_daily_update(
             "finished_at": datetime.now(SHANGHAI).isoformat(),
             "completed_groups": completed_groups,
             "failed_groups": failed_groups,
+            "isolated_failures": sorted(failed_tasks),
             "cancelled_groups": cancelled_groups,
             "policy_hash": _cached_plan["policy_hash"],
             "plan": _cached_plan,

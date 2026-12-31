@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .local import fingerprint, save
 from .planning import configuration, validate
+from .dependencies import DependencyGraph
 
 RF_TASK = "kenfrench_us_bill_monthly_return"
 OBS_KEYS = ("CLOSE_MARKETS", "FINANCIAL", "SETTLE", "PIT", "PG", "VIEWS")
@@ -299,6 +300,18 @@ def catalog(evidence, observation):
                 )
             )
     managed = {r["task"] for r in obligations if r["role"] != "compute"}
+    graph = DependencyGraph((cfg, reg))
+    owners = {
+        row["task"]: row["id"]
+        for row in obligations
+        if row["phase"] in {"financial", "pit", "views", "weekly"}
+    }
+    for row in obligations:
+        if row["role"] == "compute":
+            ids = [owners[parent] for parent in graph.close_inputs(row["task"])]
+            row["upstream_obligations"] = ids
+            # upstream_phases retains the approved schedule order. Only the
+            # individual obligations above are required to have succeeded.
     owners_by_target = defaultdict(set)
     for item in obligations:
         owners_by_target[item["target"]].add(item["task"])
@@ -310,7 +323,8 @@ def catalog(evidence, observation):
         key = "edition." + entry["group"] if "group" in entry else entry["id"]
         entry["obligations"] = [o["id"] for o in obligations if o["task"] == key]
     payload = dict(
-        version=1,
+        version=2,
+        dependency_hash=graph.digest,
         config_hash=fingerprint([cfg, reg]),
         obligations=obligations,
         jobs=[

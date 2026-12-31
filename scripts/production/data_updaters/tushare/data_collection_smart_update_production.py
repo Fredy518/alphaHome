@@ -698,16 +698,36 @@ class DataCollectionProductionUpdater:
             results = await self.execute_tasks_parallel(fetch_tasks)
             self.last_results = list(results)
             batch_success = self.evaluate_batch(fetch_tasks, results)
-            if batch_success and not self.dry_run:
+            if not self.dry_run and not (self.stop_event and self.stop_event.is_set()):
                 from alphahome.common.financial_quality import SOURCE_TASKS, TASKS, check_recent_statements
-                if TASKS.intersection(fetch_tasks):
+                failed_inputs = set(self.batch_outcome["blocking_tasks"]) | set(
+                    self.batch_outcome["optional_failures"]
+                )
+                confirmed = len(results) == len(fetch_tasks) and all(
+                    task.get("status") != "cancelled"
+                    and (task["result"] if isinstance(task.get("result"), dict) else task).get("commit_state")
+                    != "ambiguous"
+                    for task in results
+                )
+                # The benchmark is required for comparison and verified late
+                # versions, not for the Tushare-only weekly period check.
+                comparison_failures = sorted(TASKS & failed_inputs)
+                if comparison_failures:
+                    for key in ("financial_quality", "financial_late_replay"):
+                        self.batch_outcome[key] = {
+                            "status": "blocked", "blocked_by": comparison_failures,
+                        }
+                elif confirmed and TASKS.intersection(fetch_tasks):
                     # A vendor discrepancy calls for review. Keep the write
                     # receipt and the independent validation outcome distinct.
                     try:
                         quality = await check_recent_statements(self.db_manager)
                     except Exception as exc:
                         quality = {"status": "unavailable", "error_type": type(exc).__name__}
-                    if (TASKS.issubset(fetch_tasks) and quality.get("revision_requests")
+                    if (TASKS.issubset(fetch_tasks)
+                            and (batch_success or all(task.get("status") == "success"
+                                                      for task in results if task["task_name"] in TASKS))
+                            and quality.get("revision_requests")
                             and not (self.stop_event and self.stop_event.is_set())):
                         from alphahome.common.financial_late import recover_recent
                         try:
@@ -730,6 +750,7 @@ class DataCollectionProductionUpdater:
                                        len(quality.get("revision_requests", [])))
                 today = datetime.now().date()
                 if (today.weekday() == 4 and self.trigger_origin != "manual"
+                        and confirmed and not (SOURCE_TASKS & failed_inputs)
                         and SOURCE_TASKS.issubset(fetch_tasks) and self.receipt_dir is not None
                         and not (self.stop_event and self.stop_event.is_set())):
                     from alphahome.common.financial_period_audit import weekly_review

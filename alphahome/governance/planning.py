@@ -147,6 +147,9 @@ def resolve(profile: str, cutoff: date, *, origin="cli", settings=None):
         raise ValueError("invalid_request")
     cfg, registry = settings or configuration()
     validate(cfg, registry)
+    from .dependencies import DependencyGraph
+
+    graph = DependencyGraph((cfg, registry))
     if profile not in cfg["profiles"]:
         raise ValueError("unknown_or_empty_profile")
     nodes = cfg["nodes"]
@@ -158,6 +161,7 @@ def resolve(profile: str, cutoff: date, *, origin="cli", settings=None):
                 name=name,
                 **spec,
                 targets=[registry[t]["target"] for t in spec["tasks"]],
+                task_inputs={t: graph.direct[t] for t in spec["tasks"]},
             )
         )
     result = dict(
@@ -166,6 +170,7 @@ def resolve(profile: str, cutoff: date, *, origin="cli", settings=None):
         cutoff=cutoff.isoformat(),
         timezone="Asia/Shanghai",
         definition_hash=fingerprint([cfg, registry]),
+        dependency_hash=graph.digest,
         units=units,
     )
     return dict(**result, plan_hash=fingerprint(result))

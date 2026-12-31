@@ -16,6 +16,10 @@ def cli_plan(profile, cutoff, scheduled=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(dest="command", required=True)
+    p = cmd.add_parser("intake-replay", help="offline financial close eligibility; never dispatch")
+    p.add_argument("--receipt", type=Path, required=True)
+    p.add_argument("--day", type=date.fromisoformat, required=True)
+    p.add_argument("--out", type=Path)
     p = cmd.add_parser("intake", help="freeze an offline intake baseline from a Windows inventory")
     p.add_argument("--evidence", type=Path, required=True)
     p.add_argument("--observation", type=Path, required=True)
@@ -135,6 +139,14 @@ def main(argv=None):
         from .intake import freeze
 
         result = freeze(a.evidence, a.observation, a.out)
+    elif a.command == "intake-replay":
+        from .dependencies import DependencyGraph
+
+        result = DependencyGraph().close_preview(read(a.receipt), a.day)
+        if a.out:
+            if a.out.exists():
+                raise FileExistsError(a.out)
+            save(a.out, result)
     elif a.command == "intake-plan":
         from .handover import preview
 

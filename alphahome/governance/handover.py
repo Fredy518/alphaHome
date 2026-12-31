@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .local import TZ, fingerprint, save
 from .planning import configuration
+from .dependencies import DependencyGraph
 from ..overseas.registry import CADENCE
 
 HANDOFF = ("bound", "single_writer", "legacy_guard", "compared", "recovery")
@@ -27,6 +28,21 @@ def index(data):
     mapping = {o["id"]: o for o in data["obligations"]}
     if not mapping or len(mapping) != len(data["obligations"]):
         raise ValueError("duplicate_or_empty_branch")
+    compute = [row for row in mapping.values() if row["role"] == "compute"]
+    if compute:
+        graph = DependencyGraph()
+        if data.get("version") != 2 or data.get("dependency_hash") != graph.digest:
+            raise ValueError("dependency_inventory_drift")
+        owners = {
+            r["task"]: r["id"]
+            for r in mapping.values()
+            if r["phase"] in {"financial", "pit", "views", "weekly"}
+        }
+        for row in compute:
+            if row["upstream_obligations"] != [
+                owners[t] for t in graph.close_inputs(row["task"])
+            ]:
+                raise ValueError("dependency_edges_changed")
     return mapping
 
 
@@ -138,6 +154,26 @@ def assess(data, records, as_of):
         if finished in attempts[key] and attempts[key][finished] != item:
             raise ValueError("conflicting_attempt")
         attempts[key][finished] = item
+
+    # A later retry of a parent invalidates an older child receipt. The child
+    # needs its own recheck. Replay evidence is never in attempts.
+    def blockers(key, finished, path=()):
+        if key in path:
+            raise ValueError("dependency_cycle")
+        missing = set()
+        for parent in jobs[key[0]].get("upstream_obligations", ()):
+            upstream = (parent, key[1])
+            events = attempts.get(upstream, {})
+            if not events:
+                missing.add(parent)
+                continue
+            latest = max(events)
+            if latest > finished or events[latest]["status"] not in SUCCESS:
+                missing.add(parent)
+            else:
+                missing.update(blockers(upstream, latest, (*path, key)))
+        return sorted(missing)
+
     branches, issues = [], []
     due_count = passed = punctual = 0
     results = []
@@ -160,16 +196,29 @@ def assess(data, records, as_of):
                 receipts=[events[s]["evidence"] for s in sorted(events)],
             )
         )
-        if events and events[last]["status"] in SUCCESS:
+        blocked = (
+            blockers(key, last) if events and events[last]["status"] in SUCCESS else []
+        )
+        if blocked:
+            results[-1].update(
+                reported_status=events[last]["status"],
+                status="blocked",
+                blocked_by=blocked,
+            )
+        if events and events[last]["status"] in SUCCESS and not blocked:
             passed += 1
             live.add(key[0])
-            punctual += int(first <= deadline and events[first]["status"] in SUCCESS)
+            punctual += int(
+                first <= deadline
+                and events[first]["status"] in SUCCESS
+                and not blockers(key, first)
+            )
         else:
             issues.append(
                 dict(
                     id=key[0],
                     business_date=str(key[1]),
-                    status=events[last]["status"] if events else "missing",
+                    status=results[-1]["status"],
                 )
             )
     bound = records["bindings"]

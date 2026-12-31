@@ -341,3 +341,87 @@ async def test_pool_collection_passes_prior_session_to_smart(monkeypatch, tmp_pa
     await fp.collect("fixture", "2026-12-30", tmp_path, periodic=True)
     assert len(captured) == 13
     assert {s for _, s in captured} == {date(2026, 12, 30)}
+
+
+def close_events(manifest, pair):
+    _, template = pair
+    jobs = [
+        r
+        for r in manifest["obligations"]
+        if r["phase"] in {"financial", "pit", "weekly", "views"}
+    ]
+    ev = template["runs"][0]
+    schedule, events = [], []
+    for pos, row in enumerate(jobs):
+        schedule.append(dict(template["calendar"][0], id=row["id"]))
+        events.append(
+            dict(ev, id=row["id"], finished_at=f"2026-12-31T07:{pos:02}:00+08:00")
+        )
+    return dict(
+        template,
+        baseline=manifest["baseline"],
+        runs=events,
+        calendar=schedule,
+        not_due={},
+        bindings={},
+    )
+
+
+def test_extension_cannot_veto_healthy_close_or_turn_green(manifest, pair):
+    records = close_events(manifest, pair)
+    next(
+        r for r in records["runs"] if r["id"].endswith("/tinysoft_stock_fina_pit_ext")
+    )["status"] = "failed"
+    result = h.assess(manifest, records, date(2026, 12, 31))
+    assert (
+        result["passed"] == 18
+        and result["due"] == 19
+        and not result["evidence_complete"]
+    )
+    assert all(
+        r["status"] == "verified"
+        for r in result["outcomes"]
+        if not r["id"].startswith("financial/")
+    )
+
+
+@pytest.mark.parametrize(
+    "issue", ["failed", "missing", "committed_pending", "late_parent", "replay"]
+)
+def test_cannot_claim_success_on_bad_or_superseded_parent(manifest, pair, issue):
+    records = close_events(manifest, pair)
+    src = next(r for r in records["runs"] if r["id"] == "financial/tushare_fina_income")
+    if issue == "missing":
+        records["runs"].remove(src)
+    elif issue == "late_parent":
+        records["runs"].append(dict(src, finished_at="2026-12-31T08:00:00+08:00"))
+    elif issue == "replay":
+        src["mode"] = "replay"
+    else:
+        src["status"] = issue
+    result = h.assess(manifest, records, date(2026, 12, 31))
+    denied = {r["id"] for r in result["outcomes"] if r["status"] == "blocked"}
+    assert denied == {
+        "pit/pit_income_quarterly",
+        "pit/pit_financial_indicators",
+        "weekly/factor_p",
+        "weekly/factor_g",
+        "views/stock_income_quarterly",
+    }
+    if issue == "late_parent":
+        for pos, row in enumerate(records["runs"][:19]):
+            if row["id"] in denied:
+                records["runs"].append(
+                    dict(row, finished_at=f"2026-12-31T08:{pos + 5:02}:00+08:00")
+                )
+        recovered = h.assess(manifest, records, date(2026, 12, 31))
+        assert recovered["passed"] == 19 and recovered["first_on_time"] == 14
+
+
+def test_change_to_dependencies_requires_refreeze(manifest):
+    manifest["dependency_hash"] = "changed"
+    manifest["baseline"] = fingerprint(
+        {k: v for k, v in manifest.items() if k not in {"summary", "baseline"}}
+    )
+    with pytest.raises(ValueError, match="dependency_inventory_drift"):
+        h.index(manifest)
