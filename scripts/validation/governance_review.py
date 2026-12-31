@@ -16,6 +16,7 @@ from alphahome.governance.coverage import scan
 from alphahome.governance.local import fingerprint, now, read, records, save, snapshot
 from alphahome.governance.nav import identity
 from alphahome.governance.planning import configuration, validate
+from alphahome.governance.quality_review import export_coverage, sample_numeric
 from alphahome.governance.vault import exclusive
 from scripts.validation.operating_inventory import inventory_windows, write
 
@@ -169,8 +170,14 @@ def run(config):
             )
         )
     write(folder / "objects.csv", dimensions)
+    quality = export_coverage(folder, assets, registry)
+    with snapshot(timeout=2) as q:
+        if identity(q) != config["target"]:
+            raise ValueError("wrong_database")
+        quality["sample"] = sample_numeric(q, folder, assets, int(now_at.strftime("%Y%m")))
     details = dict(
         checked=now(),
+        quality=quality,
         baseline=prior["date"],
         targets=captured["object_count"],
         size=captured["bytes"],
