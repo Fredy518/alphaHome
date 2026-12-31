@@ -1,0 +1,373 @@
+{
+  "retired": {
+    "kind": "historical",
+    "reason": "停更或固定历史档，保留查询，禁止滚动覆盖",
+    "tasks": [
+      "fred_macro_ted",
+      "phillyfed_employment_release_dates"
+    ]
+  },
+  "event_archive": {
+    "kind": "quarantine",
+    "reason": "事件数据滞后，按原公告及替代源核实后再准入",
+    "tasks": [
+      "akshare_macro_boj_rate",
+      "akshare_macro_core_pce",
+      "akshare_macro_ecb_rate",
+      "akshare_macro_usa_fed_decision",
+      "akshare_macro_usa_nonfarm",
+      "akshare_macro_usa_unemployment"
+    ]
+  },
+  "wind": {
+    "kind": "on_demand",
+    "reason": "有额度及终端限制，按原请求单和共享缓存核对",
+    "tasks": [
+      "wind_global_asset_history",
+      "wind_global_edb_benchmarks",
+      "wind_index_ftm_monthly",
+      "wind_macro_global_daily",
+      "wind_p0_observation",
+      "wind_p1_observation"
+    ]
+  },
+  "local_import": {
+    "kind": "on_demand",
+    "reason": "等待新的本地输入文件，校验来源和版本后导入",
+    "tasks": [
+      "excel_fastrategy_basic",
+      "excel_fastrategy_fof_versus",
+      "excel_fastrategy_portfolio",
+      "excel_fund_analysis_outlook"
+    ]
+  },
+  "manual": {
+    "kind": "manual_only",
+    "reason": "逐笔指定标的与范围，禁止自动全量",
+    "tasks": [
+      "akshare_fund_individual_detail_info_xq",
+      "tinysoft_fund_minute",
+      "tinysoft_index_minute",
+      "tinysoft_stock_minute"
+    ]
+  },
+  "world_calendar": {
+    "kind": "auto",
+    "reason": "全球交易日历，先于行情核对",
+    "start": "05:35",
+    "clock": "previous_day",
+    "days": 1,
+    "lag": 12,
+    "tasks": [
+      "calendars_global_exchange_sessions"
+    ]
+  },
+  "world_close": {
+    "kind": "auto",
+    "reason": "美国收盘数据，按已完成交易日校验",
+    "start": "06:05",
+    "clock": "xnys",
+    "days": 1,
+    "lag": 0,
+    "tasks": [
+      "cboe_global_risk_indices",
+      "yahoo_global_etf_returns",
+      "yahoo_index_sp500_total_return"
+    ]
+  },
+  "world_markets": {
+    "kind": "auto",
+    "reason": "跨市场指数及汇率，各品种分别查末日",
+    "start": "06:15",
+    "clock": "previous_day",
+    "days": 1,
+    "lag": 10,
+    "tasks": [
+      "bundesbank_federal_benchmark_yields",
+      "ecb_global_fx_reference",
+      "ishares_allocation_fund_benchmark",
+      "ishares_us_nav_snapshots",
+      "mofjp_jgb_yield_curve",
+      "msci_global_equity_net_return",
+      "yahoo_global_reference_indices"
+    ]
+  },
+  "world_rates": {
+    "kind": "auto",
+    "reason": "利率、信用和风险，保留供应商发布时差",
+    "start": "06:30",
+    "clock": "previous_day",
+    "days": 1,
+    "lag": 12,
+    "tasks": [
+      "bis_global_policy_rates",
+      "fred_global_economic_indicators",
+      "fred_index_nasdaq100_total_return",
+      "fred_macro_credit_spread",
+      "fred_macro_dxy",
+      "fred_macro_fed_balance",
+      "fred_macro_fed_rate",
+      "fred_macro_sofr",
+      "fred_macro_sofr_term",
+      "fred_macro_treasury_yield",
+      "fred_macro_us_hy_oas",
+      "fred_macro_us_ig_oas",
+      "fred_macro_us_real_yield_10y",
+      "fred_macro_us_short_rate",
+      "fred_macro_vix"
+    ]
+  },
+  "world_us": {
+    "kind": "auto",
+    "reason": "美股源须等纽约跨日后再取完整交易日",
+    "start": "13:15",
+    "clock": "ny_midnight",
+    "days": 1,
+    "lag": 0,
+    "tasks": [
+      "massive_stock_us_basic",
+      "massive_stock_us_daily",
+      "massive_stock_us_split"
+    ]
+  },
+  "world_crypto": {
+    "kind": "auto",
+    "reason": "UTC 自然日结束后采集",
+    "start": "08:10",
+    "clock": "utc_day",
+    "days": 1,
+    "lag": 0,
+    "tasks": [
+      "coinbase_btc_usd_daily",
+      "kraken_xbt_usd_daily"
+    ]
+  },
+  "world_releases": {
+    "kind": "auto",
+    "reason": "周报按实际发布时间每日探测",
+    "start": "07:15",
+    "clock": "previous_day",
+    "days": 1,
+    "lag": 17,
+    "tasks": [
+      "cftc_global_futures_positions",
+      "fed_macro_h41_wednesday"
+    ]
+  },
+  "world_macro": {
+    "kind": "auto",
+    "reason": "月季经济发布与历史版本，按日探测",
+    "start": "07:20",
+    "clock": "previous_day",
+    "days": 1,
+    "lag": 135,
+    "tasks": [
+      "akshare_macro_usa_cpi",
+      "phillyfed_unemployment_vintages",
+      "phillyfed_us_macro_release_values"
+    ]
+  },
+  "world_issuer": {
+    "kind": "auto",
+    "reason": "四个发行人估值，月末后按原件核对",
+    "start": "07:25",
+    "clock": "previous_month",
+    "days": 1,
+    "lag": 62,
+    "tasks": [
+      "issuer_global_index_valuation_monthly"
+    ]
+  },
+  "world_hk": {
+    "kind": "auto",
+    "reason": "核对港股基本资料快照，上市日不可替代采集时点",
+    "start": "07:30",
+    "clock": "snapshot",
+    "days": 1,
+    "lag": 0,
+    "tasks": [
+      "tushare_hk_basic"
+    ]
+  },
+  "world_quarter": {
+    "kind": "auto",
+    "reason": "季报披露，逐周检查修订",
+    "start": "14:20",
+    "clock": "previous_day",
+    "days": 7,
+    "lag": 190,
+    "tasks": [
+      "ishares_global_portfolio_facts"
+    ]
+  },
+  "world_year": {
+    "kind": "auto",
+    "reason": "年度回报，按月探测原件",
+    "start": "14:35",
+    "clock": "previous_day",
+    "days": 30,
+    "lag": 480,
+    "tasks": [
+      "nyu_us_annual_asset_returns"
+    ]
+  },
+  "weekend": {
+    "kind": "periodic",
+    "reason": "沿用非交易日维护计划，每周复核，未新增写入入口",
+    "tasks": [
+      "akshare_fund_cf_em",
+      "akshare_index_csindex_all",
+      "akshare_index_stock_cons_csindex",
+      "akshare_index_stock_cons_weight_csindex",
+      "tinysoft_bond_basic_ext",
+      "tinysoft_fund_abs_holding_detail",
+      "tinysoft_fund_basic_ext",
+      "tinysoft_fund_bond_alloc",
+      "tinysoft_fund_broker_seat",
+      "tinysoft_fund_cbond_holding_detail",
+      "tinysoft_fund_classification_info",
+      "tinysoft_fund_classification_member",
+      "tinysoft_fund_financial_quarterly_ext",
+      "tinysoft_fund_fof_holding_detail",
+      "tinysoft_fund_holder_structure",
+      "tinysoft_fund_stock_trade_summary",
+      "tinysoft_fund_top_holder",
+      "tinysoft_index_basic_ext",
+      "tinysoft_index_member_versioned",
+      "tinysoft_stock_basic_ext",
+      "tinysoft_stock_industry_versioned",
+      "tushare_cbond_rate",
+      "tushare_index_cimember",
+      "tushare_index_swmember",
+      "tushare_stock_pledgestat",
+      "tushare_stock_thsindex",
+      "tushare_stock_thsmember"
+    ]
+  },
+  "domestic_calendar": {
+    "kind": "conditional",
+    "reason": "交易日历按交易所分区，跨年或缺日时维护",
+    "tasks": [
+      "tushare_others_hktradecal",
+      "tushare_others_tradecal"
+    ]
+  },
+  "domestic_events": {
+    "kind": "conditional",
+    "reason": "按公告或发布日补采，复用已有批量入口",
+    "tasks": [
+      "akshare_macro_cci",
+      "akshare_macro_china_market_margin_sh",
+      "akshare_macro_china_market_margin_sz",
+      "akshare_macro_china_rmb_fixing",
+      "akshare_macro_cn_cb_balance",
+      "akshare_macro_fixed_asset_investment",
+      "akshare_macro_industrial_value_added",
+      "akshare_macro_lpr",
+      "akshare_macro_money_supply",
+      "akshare_macro_repo_rate",
+      "akshare_macro_retail_sales",
+      "akshare_macro_ths_rmb_deposit",
+      "akshare_macro_ths_rmb_loan",
+      "cfets_fx_swap_curve",
+      "macro_release_calendar",
+      "nbs_macro_housing_newstarts",
+      "pbc_macro_mlt_loan",
+      "tinysoft_stock_repurchase_ext",
+      "tushare_fina_mainbz",
+      "tushare_fund_dividend",
+      "tushare_macro_cnm",
+      "tushare_macro_ecocal",
+      "tushare_macro_ecocal_snapshots",
+      "tushare_macro_hibor",
+      "tushare_macro_pmi",
+      "tushare_macro_ppi",
+      "tushare_macro_sf",
+      "tushare_macro_shibor",
+      "tushare_stock_dividend",
+      "tushare_stock_holdernumber",
+      "tushare_stock_namechange",
+      "tushare_stock_repurchase",
+      "tushare_stock_sharefloat"
+    ]
+  },
+  "tinysoft_standard": {
+    "kind": "batch",
+    "reason": "现有天软批量入口，限次日上午，单连接串行",
+    "tasks": [
+      "tinysoft_cbond_price_chg",
+      "tinysoft_fund_asset_alloc",
+      "tinysoft_fund_industry_alloc",
+      "tinysoft_fund_manager_ext",
+      "tinysoft_future_basic_ext",
+      "tinysoft_future_product_mapping_ext",
+      "tinysoft_market_calendar_multi",
+      "tinysoft_option_basic_daily_ext",
+      "tinysoft_stock_holder_change_ext",
+      "tinysoft_stock_hsgt_daily",
+      "tinysoft_stock_hsgt_hold",
+      "tinysoft_stock_hsgt_short_balance",
+      "tinysoft_stock_hsgt_top10",
+      "tinysoft_stock_lending_balance",
+      "tinysoft_stock_lending_summary",
+      "tinysoft_stock_lending_trade",
+      "tinysoft_stock_margin",
+      "tinysoft_stock_margindetail",
+      "tinysoft_stock_pledge_balance",
+      "tinysoft_stock_pledge_detail",
+      "tinysoft_stock_pledge_rate",
+      "tinysoft_stock_pledge_summary",
+      "tinysoft_stock_public_trade_info",
+      "tinysoft_stock_suspend",
+      "tinysoft_stock_unlock_schedule"
+    ]
+  },
+  "domestic_reference": {
+    "kind": "conditional",
+    "reason": "证券变动或成分调整时复核，同步既有入口",
+    "tasks": [
+      "tushare_cbond_basic",
+      "tushare_cbond_issue",
+      "tushare_fund_etf_index",
+      "tushare_future_basic",
+      "tushare_future_mapping",
+      "tushare_index_basic",
+      "tushare_index_weight",
+      "tushare_stock_basic",
+      "tushare_stock_dcmember",
+      "tushare_stock_kplconcept",
+      "tushare_stock_kplmember"
+    ]
+  },
+  "domestic_market": {
+    "kind": "batch",
+    "reason": "交易日按既有批量入口执行，完整性纳入核对，未新增常设写入",
+    "tasks": [
+      "akshare_stock_limitup_reason",
+      "tushare_cbond_call",
+      "tushare_cbond_factor_pro",
+      "tushare_cbond_share",
+      "tushare_fund_factor_pro",
+      "tushare_future_daily",
+      "tushare_future_holding",
+      "tushare_index_cidaily",
+      "tushare_index_swdaily",
+      "tushare_stock_ahcomparison",
+      "tushare_stock_hk_hold",
+      "tushare_stock_hsgt_top10",
+      "tushare_stock_kpllist",
+      "tushare_stock_limitlist",
+      "tushare_stock_limitprice",
+      "tushare_stock_margin",
+      "tushare_stock_margindetail",
+      "tushare_stock_moneyflow",
+      "tushare_stock_moneyflow_hsgt",
+      "tushare_stock_monthly",
+      "tushare_stock_report_rc",
+      "tushare_stock_thsdaily",
+      "tushare_stock_topinst",
+      "tushare_stock_toplist",
+      "tushare_stock_weekly"
+    ]
+  }
+}

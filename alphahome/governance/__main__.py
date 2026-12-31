@@ -1,7 +1,7 @@
 """Explicit operations only. Previews do not connect to any database."""
 
 import argparse
-from datetime import date
+from datetime import date, datetime
 import json
 from pathlib import Path
 
@@ -29,6 +29,17 @@ def main(argv=None):
     p.add_argument("--baseline", type=Path, required=True)
     p.add_argument("--day", type=date.fromisoformat, required=True)
     p.add_argument("--ledger", type=Path)
+    p = cmd.add_parser("intake-tick", help="read-only preview of the cross-market collection clock")
+    p.add_argument("--baseline", type=Path, required=True)
+    p.add_argument("--at", type=datetime.fromisoformat, required=True)
+    p.add_argument("--journal", type=Path)
+    p = cmd.add_parser("intake-status", help="join native receipts without release or score credit")
+    p.add_argument("--baseline", type=Path, required=True)
+    p.add_argument("--day", type=date.fromisoformat, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--factory", action="append", default=[], metavar="PHASE=FILE")
+    for name in ("us","overseas","ledger","journal"):
+        p.add_argument("--"+name, type=Path)
     p = cmd.add_parser("intake-report", help="reconcile an independently supplied schedule and receipts")
     p.add_argument("--baseline", type=Path, required=True)
     p.add_argument("--records", type=Path, required=True)
@@ -151,6 +162,34 @@ def main(argv=None):
         from .handover import preview
 
         result = preview(read(a.baseline), a.phase, a.day, ledger=read(a.ledger) if a.ledger else None)
+    elif a.command == "intake-tick":
+        from .collection import schedule
+        from .local import fingerprint
+
+        data = read(a.baseline)
+        journal = read(a.journal) if a.journal else None
+        if journal is not None and (
+            journal["binding"]["baseline"] != data["baseline"]
+            or journal["sha"] != fingerprint(journal["jobs"])
+        ):
+            parser.error("wrong journal or modified watermarks")
+        result = schedule(data, a.at, journal["jobs"] if journal is not None else None)
+        result["preview_only"] = True
+    elif a.command == "intake-status":
+        from .collection_status import consolidate
+
+        native={}
+        for item in a.factory:
+            phase, _, path=item.partition("=")
+            if phase in native or not path:
+                parser.error("invalid or duplicate factory receipt")
+            native[phase]=read(path)
+        if a.out.exists() or bool(a.overseas)!=bool(a.ledger):
+            parser.error("use a new output and pair overseas with its ledger")
+        result=consolidate(read(a.baseline),a.day,factory=native,
+               **{key:read(getattr(a,key)) for key in ("us","overseas","ledger","journal") if getattr(a,key)})
+        save(a.out,result)
+        result={k:result[k] for k in ("received","by_state","observation_credit","production_writes")}
     elif a.command == "intake-report":
         from .handover import report
 

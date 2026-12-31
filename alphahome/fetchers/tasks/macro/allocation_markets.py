@@ -158,6 +158,9 @@ class YahooAllocationETF(KeyedSeriesTask):
 
 @task_register()
 class MSCIGlobalEquity(KeyedSeriesTask):
+    # Do not fan out a rejected request over all six codes.
+    default_concurrent_limit = 1
+    access_denied_status = None
     name = "msci_global_equity_net_return"
     table_name = "global_equity_net_return"
     data_source = "msci"
@@ -172,6 +175,8 @@ class MSCIGlobalEquity(KeyedSeriesTask):
             "currency_symbol": "USD", "index_variant": "NETR", "start_date": params["start_date"],
             "end_date": params["end_date"], "data_frequency": "DAILY", "baseValue": "false", "index_codes": symbol,
         }, timeout=60)
+        if response.status_code in (401, 403):
+            self.access_denied_status = response.status_code
         response.raise_for_status()
         data = response.json()
         if (str(data.get("msci_index_code")), data.get("index_variant_type"), data.get("ISO_currency_symbol")) != (symbol, "NETR", "USD"):

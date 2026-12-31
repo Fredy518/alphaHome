@@ -12,8 +12,9 @@ import csv
 from pathlib import Path
 
 from .local import fingerprint, save
-from .planning import configuration, validate
+from .planning import configuration
 from .dependencies import DependencyGraph
+from .responsibility import assignments, additions
 from ..common.tinysoft_schedule import uses_tinysoft
 
 RF_TASK = "kenfrench_us_bill_monthly_return"
@@ -159,7 +160,7 @@ def catalog(evidence, observation):
 
     folder = Path(evidence) / "inventory"
     cfg, reg = configuration()
-    validate(cfg, reg)
+    responsibility = assignments(cfg, reg)
     obs = observed_groups(observation)
     jobs = _rows(folder / "schedule.csv")
     actual = {row["task"]: row for row in jobs}
@@ -203,6 +204,7 @@ def catalog(evidence, observation):
                 clock=info["date"],
                 cadence=info["cadence"],
                 policy="existing_scope",
+                management=responsibility[name],
                 review=row["review"],
             )
         )
@@ -308,6 +310,8 @@ def catalog(evidence, observation):
                 )
             )
     managed = {r["task"] for r in obligations if r["role"] != "compute"}
+    proposed = list(additions(responsibility, reg))
+    obligations.extend(proposed)
     graph = DependencyGraph((cfg, reg))
     owners = {
         row["task"]: row["id"]
@@ -331,7 +335,8 @@ def catalog(evidence, observation):
         key = "edition." + entry["group"] if "group" in entry else entry["id"]
         entry["obligations"] = [o["id"] for o in obligations if o["task"] == key]
     payload = dict(
-        version=2,
+        version=3,
+        ownership_hash=fingerprint(responsibility),
         dependency_hash=graph.digest,
         config_hash=fingerprint([cfg, reg]),
         obligations=obligations,
@@ -351,6 +356,10 @@ def catalog(evidence, observation):
             registered=len(reg),
             factory_fetch=sum(i["kind"] == "fetch" for i in reg.values()),
             managed_factory=len(managed & set(reg)),
+            classified=len(responsibility),
+            ownership=dict(Counter(row["kind"] for row in responsibility.values())),
+            proposed_factory=len(proposed),
+            planned_factory=len(managed & set(reg)) + len(proposed),
             scheduled=len(active),
             groups=dict(counts),
             sections=sum(map(len, sections.values())),

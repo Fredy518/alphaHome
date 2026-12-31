@@ -38,7 +38,7 @@ def index(data):
     compute = [row for row in mapping.values() if row["role"] == "compute"]
     if compute:
         graph = DependencyGraph()
-        if data.get("version") != 2 or data.get("dependency_hash") != graph.digest:
+        if data.get("version") not in (2,3) or data.get("dependency_hash") != graph.digest:
             raise ValueError("dependency_inventory_drift")
         owners = {
             r["task"]: r["id"]
@@ -50,6 +50,9 @@ def index(data):
                 owners[t] for t in graph.close_inputs(row["task"])
             ]:
                 raise ValueError("dependency_edges_changed")
+    if data.get("version") == 3:
+        from .responsibility import check_owners
+        check_owners(data)
     return mapping
 
 
