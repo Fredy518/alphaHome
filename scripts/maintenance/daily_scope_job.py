@@ -10,6 +10,7 @@ import sys
 import psycopg2
 
 from alphahome.common.config_manager import get_database_url
+from alphahome.common.tinysoft_schedule import automatic_window, prior_close
 
 CN = timezone(timedelta(hours=8))
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,9 +72,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--as-of", type=date.fromisoformat)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--scheduled", action="store_true")
     opts = parser.parse_args()
     now = datetime.now(CN)
-    end = opts.as_of or closed_date(now)
+    if opts.scheduled and opts.as_of:
+        parser.error("A scheduled run must use the previous close")
+    if opts.scheduled and not automatic_window(now):
+        print("Tinysoft deferred to next morning. No connection opened.")
+        return 0
+    end = prior_close(now) if opts.scheduled else opts.as_of or closed_date(now)
     if end > closed_date(now):
         parser.error("Trading day has not closed")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -103,6 +110,10 @@ def main():
                     jobs = pending(q, end)
                     db.commit()
                     for day, n, seen in jobs:
+                        if opts.scheduled and not automatic_window(datetime.now(CN)):
+                            receipt["days"].append(dict(day=day,code="deferred"))
+                            save(run / "job.json", receipt)
+                            break
                         args = [day.isoformat()] + (["--apply"] if opts.apply else [])
                         rc = invoke("collect_daily_scope", args, log) if n else 3
                         receipt["days"].append(
