@@ -46,7 +46,8 @@ def load_sse_reference(day, root=None):
             if row["STAT_DATE"] != day.isoformat() or not re.fullmatch(r"\d{6}", row["SEC_CODE"]):
                 raise ValueError("fund_share_sse_date_or_code")
             code, amount = row["SEC_CODE"] + ".SH", Decimal(row["TOT_VOL"])
-            if (code in values or not amount.is_finite() or amount <= 0
+            # Validate explicit zeroes against liquidation evidence before use.
+            if (code in values or not amount.is_finite() or amount < 0
                     or amount != amount.quantize(Decimal("0.01"))):
                 raise ValueError("fund_share_sse_duplicate_or_amount")
             values[code] = amount
@@ -62,6 +63,21 @@ async def complete_sse_market(task, frame, end):
     if not codes.str.fullmatch(r"15\d{4}\.SZ").any() or codes.str.endswith(".SH").any():
         return frame
     values, folder = await asyncio.to_thread(load_sse_reference, day)
+    zeroes = sorted(code for code, amount in values.items() if amount == 0)
+    if zeroes:
+        # Only retain an exchange-reported zero for a confirmed termination.
+        # A missing observation never produces a synthetic zero.
+        closed = await task.db.fetch("""
+            SELECT b.ts_code FROM tushare.fund_basic b
+             WHERE b.ts_code = ANY($1::text[]) AND b.status = 'D'
+               AND b.due_date <= $2 AND b.due_date <= b.delist_date
+               AND b.delist_date <= CURRENT_DATE
+               AND NOT EXISTS (SELECT 1 FROM rawdata.fund_daily d
+                                WHERE d.ts_code=b.ts_code
+                                  AND d.trade_date BETWEEN b.due_date AND $2)
+        """, zeroes, day)
+        if {row[0] for row in closed} != set(zeroes):
+            raise ValueError("fund_share_sse_unverified_zero")
     existing = await task.db.fetch("""
         SELECT ts_code, fd_share FROM rawdata.fund_share
         WHERE trade_date = $1 AND right(ts_code, 3) = '.SH'
@@ -75,13 +91,15 @@ async def complete_sse_market(task, frame, end):
                               WHERE exchange='SSE' AND is_open=1 AND cal_date < $1)
           AND right(s.ts_code, 3) = '.SH' AND s.fd_share > 0
     """, day)
-    if not expected or any(code not in values for code, in expected):
+    if not expected or any(code not in values or values[code] <= 0 for code, in expected):
         raise ValueError("fund_share_sse_previous_active_missing")
     supplemental = pd.DataFrame([(code, end, amount) for code, amount in values.items()],
                                 columns=["ts_code", "trade_date", "fd_share"])
     result = normalize_share_rows(pd.concat([frame, supplemental], ignore_index=True))
     result.attrs.update(frame.attrs)
     result.attrs["sse_exchange_rows"] = len(values)
+    if zeroes:
+        result.attrs["sse_terminated_zeroes"] = zeroes
     task.logger.info("fund_share %s 沪市整日未到，按上交所两张报表补齐 %d 条，原件 %s",
                      day, len(values), folder)
     return result

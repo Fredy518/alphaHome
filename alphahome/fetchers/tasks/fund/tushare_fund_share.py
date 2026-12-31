@@ -163,11 +163,13 @@ class TushareFundShareTask(TushareTask):
         if start_ts > end_ts:
             raise ValueError("fund_share_invalid_date_range")
         single_code = str(params.get("ts_code") or "")
+        # Batch planning clears its calendar context before fetch. Keep the same routed database.
+        calendar_db = getattr(self, "reference_db", None) or getattr(self, "db", None)
         only_native = bool(single_code) and not (single_code.startswith("15") and single_code.endswith(".SZ"))
         query = dict(params)
         if not only_native:
-            previous = await get_last_trade_day(start_ts.strftime("%Y%m%d"), n=1, exchange="SZSE")
-            following = await get_next_trade_day(end_ts.strftime("%Y%m%d"), n=1, exchange="SZSE")
+            previous = await get_last_trade_day(start_ts.strftime("%Y%m%d"), n=1, exchange="SZSE", db_manager=calendar_db)
+            following = await get_next_trade_day(end_ts.strftime("%Y%m%d"), n=1, exchange="SZSE", db_manager=calendar_db)
             if not previous or not following:
                 raise ValueError("fund_share_reference_calendar_boundary_missing")
             query.pop("trade_date", None)
@@ -180,7 +182,7 @@ class TushareFundShareTask(TushareTask):
         if not sz_codes:
             return data[data.trade_date.between(start_ts, end_ts)].reset_index(drop=True)
         reference = await asyncio.to_thread(load_szse_reference, start_ts, end_ts, sz_codes)
-        calendar = await get_trade_cal(start_date=query["start_date"], end_date=query["end_date"], exchange="SZSE")
+        calendar = await get_trade_cal(start_date=query["start_date"], end_date=query["end_date"], exchange="SZSE", db_manager=calendar_db)
         if calendar.empty or not {"cal_date", "is_open"}.issubset(calendar.columns):
             raise ValueError("fund_share_reference_calendar_missing")
         days = pd.to_datetime(calendar.loc[pd.to_numeric(calendar.is_open, errors="coerce") == 1, "cal_date"], errors="raise")
@@ -227,7 +229,7 @@ class TushareFundShareTask(TushareTask):
                     if not later.empty:
                         raise ValueError(f"fund_share_exchange_reference_gap: {code}, later exchange observation")
                     future_cal = await get_trade_cal(start_date=(end_ts + pd.Timedelta(days=1)).strftime("%Y%m%d"),
-                                                     end_date=delisted.strftime("%Y%m%d"), exchange="SZSE")
+                                                     end_date=delisted.strftime("%Y%m%d"), exchange="SZSE", db_manager=calendar_db)
                     if future_cal.empty or not {"is_open", "cal_date"}.issubset(future_cal.columns):
                         raise ValueError(f"fund_share_reference_calendar_missing: {code} through delisting")
                     future_days = pd.to_datetime(future_cal.loc[future_cal.is_open.astype(int) == 1, "cal_date"])
@@ -267,7 +269,19 @@ class TushareFundShareTask(TushareTask):
             self.logger.info("fund_share 已退市产品终止日仅保留未认证供应商记录: %s",
                              json.dumps(evidence["unverified_termination_rows"], ensure_ascii=False))
         if not single_code and getattr(self, "update_type", None) == UpdateTypes.SMART:
-            result = await complete_sse_market(self, result, end_ts)
+            # The newest reported session may be inside the batch when its final day is still empty.
+            added_by_day = {}
+            sessions = result.loc[result.trade_date.between(start_ts, end_ts), "trade_date"]
+            for session in sessions.drop_duplicates().sort_values():
+                if stop_event is not None and stop_event.is_set():
+                    raise asyncio.CancelledError()
+                previous_rows = len(result)
+                result = await complete_sse_market(self, result, pd.Timestamp(session))
+                if len(result) > previous_rows:
+                    added_by_day[pd.Timestamp(session).date().isoformat()] = len(result) - previous_rows
+            if added_by_day:
+                result.attrs["sse_exchange_rows"] = sum(added_by_day.values())
+                result.attrs["sse_exchange_rows_by_day"] = added_by_day
         recovered = result.attrs.get('exchange_missing_rows_recovered', [])
         if recovered:
             self.logger.warning('fund_share 供应商缺失日期由交易所原始逐日记录补齐: %s',
