@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import psycopg2
 
 from alphahome.common.config_manager import get_database_url
+from alphahome.common.tinysoft_schedule import automatic_window, uses_tinysoft
 from alphahome.common.constants import UpdateTypes
 from alphahome.common.db_manager import DBManager
 from alphahome.common.task_system import UnifiedTaskFactory
@@ -105,7 +106,7 @@ def verify(url: str, run_date: date) -> dict:
     return {"status": "success" if all(checks.values()) else "error", "checks": checks, "state": state}
 
 
-async def collect(url: str, cutoff: str, output: Path, *, periodic=False) -> dict:
+async def collect(url: str, cutoff: str, output: Path, *, periodic=False, scheduled=False) -> dict:
     discover_tasks()
     await UnifiedTaskFactory.initialize(db_url=url)
     results = {}
@@ -113,6 +114,9 @@ async def collect(url: str, cutoff: str, output: Path, *, periodic=False) -> dic
     sem = asyncio.Semaphore(3)
     async def run(name):
         async with sem:
+            if scheduled and uses_tinysoft(name) and not automatic_window():
+                results[name] = {"status": "deferred", "reason": "outside_tinysoft_morning"}
+                return
             task = await UnifiedTaskFactory.create_task_instance(
                 name, update_type=UpdateTypes.SMART, smart_cutoff=date.fromisoformat(cutoff)
             )
@@ -144,7 +148,7 @@ async def refresh_facts(url: str, cutoff: str, output: Path) -> dict:
         await db.close()
 
 
-def maintain(url: str, run_date: date, output: Path, *, collect_sources=True) -> dict:
+def maintain(url: str, run_date: date, output: Path, *, collect_sources=True, scheduled=False) -> dict:
     manifest = status(url, run_date)
     off.save(output / "task_manifest.json", manifest)
     results = {}
@@ -157,7 +161,8 @@ def maintain(url: str, run_date: date, output: Path, *, collect_sources=True) ->
         try:
             if collect_sources:
                 results["collection"] = asyncio.run(collect(url, manifest["cutoff"], output,
-                                                          periodic=run_date.weekday() >= 5))
+                                                          periodic=run_date.weekday() >= 5,
+                                                          **({"scheduled": True} if scheduled else {})))
             results["facts"] = asyncio.run(refresh_facts(url, manifest["cutoff"], output))
             # Independent product qualification continues if optional AI research
             # classification is pending; candidate labels are never overwritten.
@@ -205,6 +210,7 @@ def main():
     mode.add_argument("--execute", action="store_true")
     mode.add_argument("--verify", action="store_true")
     parser.add_argument("--skip-collection", action="store_true", help="Use already refreshed source data")
+    parser.add_argument("--scheduled", action="store_true", help="Apply the automatic provider window")
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
     run_date = date.fromisoformat(args.run_date)
@@ -215,7 +221,8 @@ def main():
             result = verify(url, run_date)
             off.save(output / "verification.json", result)
         elif args.execute:
-            result = maintain(url, run_date, output, collect_sources=not args.skip_collection)
+            result = maintain(url, run_date, output, collect_sources=not args.skip_collection,
+                              scheduled=args.scheduled)
         else:
             result = {"status": "planned", **status(url, run_date)}
             off.save(output / "task_manifest.json", result)

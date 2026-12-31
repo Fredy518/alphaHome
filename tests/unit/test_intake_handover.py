@@ -425,3 +425,16 @@ def test_change_to_dependencies_requires_refreeze(manifest):
     )
     with pytest.raises(ValueError, match="dependency_inventory_drift"):
         h.index(manifest)
+
+
+def test_tinysoft_financial_has_its_own_next_morning_delivery(manifest):
+    day = date(2026, 12, 31)
+    close = h.preview(manifest, "financial", day)
+    later = h.preview(manifest, "financial_extension", day)
+    assert len(close["obligations"]) == 8
+    assert all(not x["task"].startswith("tinysoft_") for x in close["obligations"])
+    assert [x["task"] for x in later["obligations"]] == ["tinysoft_stock_fina_pit_ext"]
+    assert later["run_date"] == "2027-01-01"
+    assert later["smart_cutoff"] == "2026-12-31"
+    assert all(x["source_window"] == "shanghai_morning" for x in manifest["obligations"]
+               if x["task"].startswith("tinysoft_") or x["task"] == "halt_check")

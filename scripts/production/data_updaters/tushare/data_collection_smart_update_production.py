@@ -51,6 +51,7 @@ from alphahome.common.collection_retry import (  # noqa: E402
     wait_for_collection_retry,
 )
 from alphahome.common.run_models import target_fingerprint  # noqa: E402
+from alphahome.common.tinysoft_schedule import automatic_window, prior_close, uses_tinysoft, SHANGHAI  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -284,6 +285,14 @@ class DataCollectionProductionUpdater:
             if self.dry_run:
                 result = {"status": "skipped_dry_run"}
                 break
+            scheduled_tinysoft = self.trigger_origin == "scheduled" and uses_tinysoft(task_name)
+            if scheduled_tinysoft:
+                now = datetime.now(SHANGHAI)
+                if not automatic_window(now):
+                    # A deferred required input is not a completed delivery.
+                    result = {**result, "status": "partial_success" if committed["rows"] else "error",
+                              "error": "scheduled_tinysoft_outside_morning", "retryable": False}
+                    break
             logger.info("[%s] 开始执行 (%s/%s)", task_name, attempt, self.max_retries + 1)
             resuming = resume is not None
             escaped = False
@@ -293,6 +302,7 @@ class DataCollectionProductionUpdater:
                 else:
                     task = await UnifiedTaskFactory.create_task_instance(
                         task_name, update_type=UpdateTypes.SMART,
+                        **({"smart_cutoff": prior_close(now)} if scheduled_tinysoft else {}),
                     )
                     reason = missing_excel_input_reason(task)
                     if not reason and not task.supports_incremental_update():

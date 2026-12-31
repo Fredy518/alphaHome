@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from pathlib import Path
 import re
 from .local import fingerprint, read
+from ..common.tinysoft_schedule import uses_tinysoft
 
 BASE = Path(__file__).parent
 HANDLERS = {
@@ -156,6 +157,16 @@ def resolve(profile: str, cutoff: date, *, origin="cli", settings=None):
     units = []
     for name in order(cfg["profiles"][profile], lambda k: nodes[k]["requires"]):
         spec = nodes[name]
+        if name == "financial" and profile in ("evening", "financial"):
+            later = [t for t in spec["tasks"] if uses_tinysoft(t)]
+            spec = {
+                **spec,
+                "tasks": [t for t in spec["tasks"] if t not in later],
+                "deferred": [
+                    dict(task=t, phase="financial_extension", run_date=str(cutoff + timedelta(days=1)),
+                         smart_cutoff=str(cutoff)) for t in later
+                ],
+            }
         units.append(
             dict(
                 name=name,

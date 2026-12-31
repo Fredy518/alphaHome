@@ -12,6 +12,7 @@ from pathlib import Path
 from .local import TZ, fingerprint, save
 from .planning import configuration
 from .dependencies import DependencyGraph
+from ..common.tinysoft_schedule import automatic_window, prior_close, uses_tinysoft
 from ..overseas.registry import CADENCE
 
 HANDOFF = ("bound", "single_writer", "legacy_guard", "compared", "recovery")
@@ -28,6 +29,12 @@ def index(data):
     mapping = {o["id"]: o for o in data["obligations"]}
     if not mapping or len(mapping) != len(data["obligations"]):
         raise ValueError("duplicate_or_empty_branch")
+    for job in mapping.values():
+        if (
+            uses_tinysoft(job.get("task", ""))
+            and job.get("source_window") != "shanghai_morning"
+        ):
+            raise ValueError("tinysoft_schedule_drift")
     compute = [row for row in mapping.values() if row["role"] == "compute"]
     if compute:
         graph = DependencyGraph()
@@ -64,7 +71,15 @@ def due_groups(ledger, day):
 def preview(data, phase, day, *, ledger=None):
     """Return a bound request. A preview never implies approval to run it."""
     mapping = index(data)
-    jobs = [o for o in mapping.values() if o["phase"] == phase]
+    selected_phase = "financial" if phase == "financial_extension" else phase
+    jobs = [o for o in mapping.values() if o["phase"] == selected_phase]
+    if selected_phase == "financial":
+        jobs = [
+            o
+            for o in jobs
+            if (o["trigger"] == "next_morning_previous_close")
+            == (phase == "financial_extension")
+        ]
     if not jobs:
         raise ValueError("unknown_phase")
     if type(day) is not date:
@@ -79,6 +94,11 @@ def preview(data, phase, day, *, ledger=None):
         baseline=data["baseline"],
         phase=phase,
         day=str(day),
+        **(
+            {"run_date": str(day + timedelta(days=1)), "smart_cutoff": str(day)}
+            if phase == "financial_extension"
+            else {}
+        ),
         obligations=jobs,
         groups=checks,
         gaps=data["gaps"],
@@ -124,6 +144,15 @@ def assess(data, records, as_of):
         ):
             raise ValueError("invalid_schedule")
         expected[key] = due, deadline
+        job = jobs[key[0]]
+        if job.get("source_window") == "shanghai_morning":
+            if not automatic_window(due):
+                raise ValueError("outside_tinysoft_window")
+            if (
+                job["trigger"] == "next_morning_previous_close"
+                and prior_close(due) != key[1]
+            ):
+                raise ValueError("wrong_tinysoft_business_day")
     for item in records["runs"]:
         name = item["id"]
         if (

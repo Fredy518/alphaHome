@@ -14,6 +14,7 @@ from pathlib import Path
 from .local import fingerprint, save
 from .planning import configuration, validate
 from .dependencies import DependencyGraph
+from ..common.tinysoft_schedule import uses_tinysoft
 
 RF_TASK = "kenfrench_us_bill_monthly_return"
 OBS_KEYS = ("CLOSE_MARKETS", "FINANCIAL", "SETTLE", "PIT", "PG", "VIEWS")
@@ -276,6 +277,8 @@ def catalog(evidence, observation):
             previous.add(name)
             if phase == "views" and name == "holdertrade_weekly":
                 duty = "after_pit"
+            elif phase == "financial" and uses_tinysoft(name):
+                duty = "next_morning_previous_close"
             else:
                 duty = trigger
             obligations.append(
@@ -284,6 +287,11 @@ def catalog(evidence, observation):
                     task=name,
                     phase=phase,
                     trigger=duty,
+                    **(
+                        {"source_window": "shanghai_morning"}
+                        if uses_tinysoft(name)
+                        else {}
+                    ),
                     role=role,
                     target=target,
                     origin=old,
