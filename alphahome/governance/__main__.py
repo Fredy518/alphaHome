@@ -16,6 +16,20 @@ def cli_plan(profile, cutoff, scheduled=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(dest="command", required=True)
+    p = cmd.add_parser("intake", help="freeze an offline intake baseline from a Windows inventory")
+    p.add_argument("--evidence", type=Path, required=True)
+    p.add_argument("--observation", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p = cmd.add_parser("intake-plan", help="preview a delivery phase, no execution")
+    p.add_argument("phase")
+    p.add_argument("--baseline", type=Path, required=True)
+    p.add_argument("--day", type=date.fromisoformat, required=True)
+    p.add_argument("--ledger", type=Path)
+    p = cmd.add_parser("intake-report", help="reconcile an independently supplied schedule and receipts")
+    p.add_argument("--baseline", type=Path, required=True)
+    p.add_argument("--records", type=Path, required=True)
+    p.add_argument("--day", type=date.fromisoformat, required=True)
+    p.add_argument("--out", type=Path, required=True)
     p = cmd.add_parser("plan", help="offline, no credentials or connection")
     p.add_argument("profile", choices=sorted(configuration()[0]["profiles"]))
     p.add_argument("--cutoff", type=date.fromisoformat, required=True)
@@ -117,6 +131,18 @@ def main(argv=None):
         from .catalog import build
 
         result = build(a.evidence, a.out)
+    elif a.command == "intake":
+        from .intake import freeze
+
+        result = freeze(a.evidence, a.observation, a.out)
+    elif a.command == "intake-plan":
+        from .handover import preview
+
+        result = preview(read(a.baseline), a.phase, a.day, ledger=read(a.ledger) if a.ledger else None)
+    elif a.command == "intake-report":
+        from .handover import report
+
+        result = report(read(a.baseline), read(a.records), a.day, a.out)
     elif a.command == "verify-plan":
         result = verify_plan(read(a.file))
     else:

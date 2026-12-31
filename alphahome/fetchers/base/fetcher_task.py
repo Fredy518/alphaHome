@@ -49,6 +49,7 @@ class FetcherTask(BaseTask, ABC):
     smart_lookback_days = 10
     smart_initial_lookback_days: Optional[int] = None
     smart_refresh_interval_days: Optional[int] = None
+    smart_cutoff: Optional[date] = None
 
     def __init__(
         self,
@@ -57,6 +58,7 @@ class FetcherTask(BaseTask, ABC):
         end_date: Optional[str] = None,
         update_type: str = UpdateTypes.SMART,
         task_config: Optional[Dict] = None,
+        smart_cutoff: Optional[date] = None,
         **kwargs,
     ):
         """
@@ -84,6 +86,9 @@ class FetcherTask(BaseTask, ABC):
             self.end_date = None
 
         self.update_type = update_type
+        if smart_cutoff is not None and type(smart_cutoff) is not date:
+            raise ValueError("smart_cutoff must be a business date")
+        self.smart_cutoff = smart_cutoff
         
         # 应用配置
         self.task_specific_config = task_config or {}
@@ -285,6 +290,10 @@ class FetcherTask(BaseTask, ABC):
                 latest_date_in_db = latest_date_in_db.date()
 
             end_dt = datetime.now().date()
+            # Limit both the anchor and the batch end. Passing end_date to
+            # execute() alone is ineffective: SMART rebuilds the date range.
+            if self.smart_cutoff is not None:
+                end_dt = min(end_dt, self.smart_cutoff)
             
             if latest_date_in_db:
                 anchor_dt = latest_date_in_db

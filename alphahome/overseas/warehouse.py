@@ -10,20 +10,10 @@ from psycopg2.extras import Json, execute_values
 
 from .sources import read, save, now, digest
 from .panels import check
+from .registry import GROUPS
 
 BASE = Path(__file__).resolve().parent
 SCHEMAS = ("overseas_local", "jkp_personal")
-GROUPS = {
-    "french": 285,
-    "fred": 25,
-    "q5": 6,
-    "macro": 11,
-    "members": 20,
-    "capital": 8,
-    "library": 4,
-    "jkp": 90,
-    "teaching": 1,
-}
 LOCK = 19330823756
 
 

@@ -13,6 +13,7 @@ from uuid import uuid4
 from . import governance, panels, sources, verify, warehouse
 from .sources import save, now
 from .panels import check
+from .registry import CADENCE
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -30,16 +31,6 @@ def data_root():
 
 
 ROOT = data_root()
-CADENCE = {
-    "french": 7,
-    "fred": 7,
-    "q5": 30,
-    "macro": 7,
-    "members": 7,
-    "capital": 30,
-    "library": 30,
-    "jkp": 30,
-}
 STATE = ROOT / "last_success.json"
 
 

@@ -75,8 +75,11 @@ ForEach-Object {
         if ($x.StartBoundary) { $time=([datetime]$x.StartBoundary).ToString('HH:mm') }else{$time='event'}
         $time+' '+$x.CimClass.CimClassName.Replace('MSFT_Task','').Replace('Trigger','')+' '+$x.Repetition.Interval
     })
+    # A completed one-shot task has no NextRunTime. Never infer a future run.
+    $last = if ($null -ne $i.LastRunTime) { $i.LastRunTime.ToString('s') } else { '' }
+    $next = if ($null -ne $i.NextRunTime) { $i.NextRunTime.ToString('s') } else { '' }
     [pscustomobject]@{task=$t.TaskName;state=[string]$t.State;action=($actions -join ',');trigger=($times -join ' / ');
-         last=$i.LastRunTime.ToString('s');code=$i.LastTaskResult;next=$i.NextRunTime.ToString('s');mode=[string]$t.Principal.LogonType}
+         last=$last;code=$i.LastTaskResult;next=$next;mode=[string]$t.Principal.LogonType}
 })
 ConvertTo-Json -InputObject $items -Compress
 """

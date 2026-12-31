@@ -70,7 +70,7 @@ def audit(fields, out):
                         stored_review="no_values"
                         if not nn
                         else "review"
-                        if not finite or maxabs >= limit * 9 // 10
+                        if invalid or not finite or maxabs >= limit * 9 // 10
                         else "within_range",
                         original_review="requires_same_version_source"
                         if entry["type_status"] == "smaller_scale"

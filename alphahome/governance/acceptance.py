@@ -106,7 +106,9 @@ def macro(q, root, day):
 def overseas(q, root, day):
     q.execute(
         """select release_id,crsp_month,observed_at,accepted_at,manifest_sha256
-              from kenfrench.p0_vintage where accepted_at<%s::date+1 order by accepted_at desc limit 2""",
+              from kenfrench.p0_vintage
+              where accepted_at < ((%s::date+1)::timestamp at time zone 'Asia/Shanghai')
+              order by accepted_at desc,release_id desc limit 2""",
         (day,),
     )
     hist = q.fetchall()
@@ -138,9 +140,14 @@ def overseas(q, root, day):
 
 
 def global_groups(q, root, day):
+    # Filter editions before ranking. The live inventory view already dropped
+    # superseded editions and cannot reconstruct a prior day's membership.
     q.execute(
-        """select family,product,source_version,edition_id,observed_at,accepted_at,raw_sha
-       from overseas_local.inventory where accepted_at<%s::date+1 group by 1,2,3,4,5,6,7 order by 1,2,4""",
+        """select distinct on (family,product)
+                   family,product,source_version,edition_id,observed_at,accepted_at,raw_sha
+           from overseas_local.edition
+           where accepted_at < ((%s::date+1)::timestamp at time zone 'Asia/Shanghai')
+           order by family,product,edition_id desc""",
         (day,),
     )
     rows = q.fetchall()

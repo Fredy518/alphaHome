@@ -113,7 +113,9 @@ async def collect(url: str, cutoff: str, output: Path, *, periodic=False) -> dic
     sem = asyncio.Semaphore(3)
     async def run(name):
         async with sem:
-            task = await UnifiedTaskFactory.create_task_instance(name, update_type=UpdateTypes.SMART)
+            task = await UnifiedTaskFactory.create_task_instance(
+                name, update_type=UpdateTypes.SMART, smart_cutoff=date.fromisoformat(cutoff)
+            )
             result = await task.execute(end_date=cutoff)
             results[name] = result
     try:
