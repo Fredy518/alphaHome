@@ -36,6 +36,7 @@ if __name__ == "__main__":
     sys.exit(cli())
 
 from . import alphadb_mirror_delta as delta
+from . import alphadb_transfer_policy as policy
 
 
 PROFILE = Path.home() / ".alphahome" / "nas_mirror.json"
@@ -320,6 +321,9 @@ def state(q):
 
 
 def ensure_shapes(q, prior, side):
+    policy.check_manifest(prior)
+    if side == "source":
+        policy.private_schemas(q)
     require(prior[side + "_shape"] == schema_signature(q), side + " schema drift")
     if "tracker" in prior:
         require(delta.protection_hash(q, side) == prior["tracker"][side], side + " tracker drift")
@@ -628,6 +632,8 @@ def manifest_digest(job):
 
 
 def validate_job(job, prior):
+    policy.check_manifest(prior)
+    policy.check_manifest(job)
     if "tracker" in prior:
         require(job.get("manifest_digest") == manifest_digest(job), "damaged pending manifest")
     require(re.fullmatch("[a-f0-9]{32}", job["job"]), "invalid pending id")
@@ -686,6 +692,7 @@ def sync(profile, full=False):
                         **summary,
                     )
             if job["job"] != prior["generation"]:
+                policy.check_manifest(job)
                 upload(target, root, job, prior)
                 apply(target, prior, job)
                 job["confirmed_here"] = True
@@ -816,7 +823,7 @@ def main():
         else:
             result.update(inspect(profile, args.action == "verify", parallel=True))
         code = 0 if result["status"] != "difference" else 2
-    except Blocked as exc:
+    except (Blocked, policy.TransferBlocked) as exc:
         result.update(status="blocked", reason=str(exc))
         code = 2
     except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:

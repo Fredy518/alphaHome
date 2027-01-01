@@ -51,6 +51,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from alphahome.common.config_manager import get_database_url
+from scripts.database.alphadb_transfer_policy import reject_legacy
 
 LOGGER = logging.getLogger("alphadb_nas_logical_sync")
 
@@ -503,6 +504,8 @@ def ensure_local_server_config(local_conn, *, dry_run: bool) -> bool:
 
 
 def ensure_replication_role(local_conn, state: SyncState, *, dry_run: bool) -> None:
+    with local_conn.cursor() as guard:
+        reject_legacy(guard)
     exists = fetchval(
         local_conn,
         "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s)",
@@ -594,6 +597,8 @@ def ensure_replica_identity_for_no_pk_tables(local_conn, *, dry_run: bool) -> li
 
 
 def ensure_publication(local_conn, publication_name: str, *, dry_run: bool) -> None:
+    with local_conn.cursor() as guard:
+        reject_legacy(guard)
     row = fetchone(
         local_conn,
         "SELECT pubname, puballtables FROM pg_publication WHERE pubname = %s",
@@ -618,6 +623,8 @@ def ensure_publication(local_conn, publication_name: str, *, dry_run: bool) -> N
 
 
 def ensure_logical_slot(local_conn, slot_name: str, local_dbname: str, *, dry_run: bool) -> None:
+    with local_conn.cursor() as guard:
+        reject_legacy(guard)
     row = fetchone(
         local_conn,
         """
@@ -1055,9 +1062,15 @@ def print_status(
     }, indent=2))
 
 
+def check_legacy_source(url: str) -> None:
+    with connection_scope(url) as conn, conn.cursor() as cur:
+        reject_legacy(cur)
+
+
 def bootstrap(args: argparse.Namespace) -> int:
-    state = build_state(args)
     local_url = local_database_url()
+    check_legacy_source(local_url)
+    state = build_state(args)
     nas_url = nas_database_url()
     nas_host = host_from_url(nas_url)
     nas_port = port_from_url(nas_url)
@@ -1138,8 +1151,9 @@ def bootstrap(args: argparse.Namespace) -> int:
 
 
 def sync_now(args: argparse.Namespace) -> int:
-    state = build_state(args)
     local_url = local_database_url()
+    check_legacy_source(local_url)
+    state = build_state(args)
     nas_url = nas_database_url()
     nas_host = host_from_url(nas_url)
     nas_port = port_from_url(nas_url)

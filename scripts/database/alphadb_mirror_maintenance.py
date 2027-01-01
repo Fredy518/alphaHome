@@ -21,6 +21,7 @@ import uuid
 from psycopg2 import sql
 
 from . import alphadb_nas_mirror as m
+from . import alphadb_transfer_policy as policy
 
 MIB = 1024 * 1024
 DAILY_FIELDS = {
@@ -154,6 +155,27 @@ def sha_file(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def backup_private(parent, batch, names, snapshot, env):
+    """Same snapshot, independent local archive. Never put these files in monthly/."""
+    folder = policy.private_folder(parent, batch)
+    folder.mkdir(parents=True, exist_ok=False)
+    archive = folder / "local-only.dump"
+    run_pg([
+        "pg_dump", "-w", "-Fc", "-Z", "gzip:1", "--lock-wait-timeout=10s",
+        "--snapshot=" + snapshot, *policy.NO_LOGICAL, *("--schema=" + name for name in names),
+        "-f", str(archive),
+    ], env)
+    toc = run_pg(["pg_restore", "--list", str(archive)])
+    for name in names:
+        for table in ("asset", "edition", "member", "item", "segment"):
+            m.require(f" TABLE DATA {name} {table} ".encode() in toc, "local archive incomplete")
+    m.require(b" PUBLICATION " not in toc and b" SUBSCRIPTION " not in toc, "unexpected logical configuration")
+    result = dict(batch=batch, scope="local_only", schemas=names, bytes=archive.stat().st_size,
+                  sha256=sha_file(archive), restore="local restricted use only")
+    m.publish_file(folder / "verified.json", result)
+    return result["sha256"]
+
+
 def backup(profile):
     """One consistent directory archive, exact MV results and real COPY restore samples."""
     started = m.timestamp()
@@ -170,7 +192,9 @@ def backup(profile):
         folder = root.parent / "monthly" / (started[:10] + "-" + uuid.uuid4().hex[:10])
         folder.mkdir(parents=True)
         archive = folder / "dump"
+        private = policy.private_schemas(q)
         inventory = m.tokens(q)
+        policy.check_manifest({"tokens": inventory})
         samples = [
             n
             for n in (
@@ -182,9 +206,10 @@ def backup(profile):
         ]
         if not samples:
             q.execute(
-                """SELECT nspname||'.'||relname FROM pg_class c JOIN pg_namespace n
+                f"""SELECT nspname||'.'||relname FROM pg_class c JOIN pg_namespace n
                ON c.relnamespace=n.oid WHERE relkind='r' AND nspname !~ '^pg_'
                AND nspname NOT IN ('information_schema','ah_mirror','ah_queries')
+               {m.SOURCE_SCOPE}
                AND pg_total_relation_size(c.oid)<16*1024*1024 ORDER BY 1 LIMIT 1"""
             )
             samples = [n for n, in q.fetchall()]
@@ -216,6 +241,7 @@ def backup(profile):
                 "gzip:1",
                 "--lock-wait-timeout=10s",
                 "--snapshot=" + snap,
+                *policy.SHARED_DUMP,
                 "--exclude-table-data=ah_mirror.dirty",
                 "-f",
                 str(archive),
@@ -223,6 +249,7 @@ def backup(profile):
             env,
         )
         listing = run_pg(["pg_restore", "--list", str(archive)])
+        policy.check_listing(listing)
         (folder / "toc.list").write_bytes(listing)
         mv = folder / "mv"
         mv.mkdir()
@@ -235,6 +262,7 @@ def backup(profile):
                 m.require(entry in listing, "table missing from archive " + name)
         for name, digest in expected.items():
             sample_restore(profile, archive, name, digest)
+        local_sha = backup_private(root.parent, folder.name, private, snap, env) if private else None
         assets = [f for f in folder.rglob("*") if f.is_file()]
         files = {f.relative_to(folder).as_posix(): sha_file(f) for f in assets}
         m.publish_file(folder / "sha256.json", files)
@@ -249,6 +277,7 @@ def backup(profile):
             mv=sum(v[0] == "m" for v in inventory.values()),
             samples=expected,
             manifest_sha256=sha_file(folder / "sha256.json"),
+            scope="shared", local_companion_sha256=local_sha,
         )
         m.publish_file(folder / "verified.json", result)
         m.publish_file(root / "monthly.json", result)
@@ -307,6 +336,10 @@ def due(root, kind, now, generation=None):
     last = datetime.fromisoformat(data["ended"])
     if kind == "monthly":
         folder = Path(data["path"])
+        if data.get("local_companion_sha256"):
+            local = policy.private_folder(root.parent, folder.name)
+            if not (local / "local-only.dump").is_file() or not (local / "verified.json").is_file():
+                return True
         return (
             last.strftime("%Y-%m") != now.strftime("%Y-%m")
             or not (folder / "verified.json").is_file()

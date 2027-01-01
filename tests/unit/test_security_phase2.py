@@ -203,7 +203,10 @@ def test_pg_tools_private_credentials_and_cleanup(monkeypatch, tmp_path, rc):
     monkeypatch.setenv("NASPG_URL", DSN)
     monkeypatch.setenv("PGPASSWORD", SECRET)
 
-    def run(cmd, *, check, env):
+    def run(cmd, *, check, env=None, **kwargs):
+        if "--list" in cmd:
+            assert env is None and "--dbname" not in cmd
+            return SimpleNamespace(returncode=0, stdout=b"1; 1259 12 TABLE DATA public example owner\n")
         assert env["PGSSLMODE"] == "require" and env["PGDATABASE"] == "alpha"
         assert SECRET not in repr((cmd, env)) and DSN not in cmd
         assert cmd[cmd.index("--dbname") + 1] == "alpha"
@@ -224,6 +227,7 @@ def test_pg_tools_private_credentials_and_cleanup(monkeypatch, tmp_path, rc):
 
 
 def test_dump_metadata_and_child_arguments(tmp_path, monkeypatch):
+    monkeypatch.setattr(rebuild.sync, "check_legacy_source", Mock(return_value=None))
     connection = MagicMock()
     connection.cursor.return_value.__enter__.return_value.fetchone.return_value = (
         "custom", "0/1", "snapshot", "pgoutput")
@@ -258,6 +262,7 @@ def test_recovery_and_invalid_names_fail_before_io(monkeypatch):
 
 
 def test_reuse_preflight_and_cleanup_protect_unrelated_files(monkeypatch, tmp_path):
+    monkeypatch.setattr(rebuild.sync, "check_legacy_source", Mock(return_value=None))
     drop = Mock(side_effect=AssertionError("must not drop"))
     monkeypatch.setattr(rebuild, "drop_subscription_if_exists", drop)
     monkeypatch.setattr(rebuild, "local_database_url", lambda: DSN)
@@ -331,6 +336,7 @@ def test_build_slot_name_and_dump_verification(tmp_path, monkeypatch):
         rebuild.verify_dump_matches_slot(DSN, dump, "expected_slot")
 
 def test_build_lost_directory_race_cannot_erase_winner(monkeypatch, tmp_path):
+    monkeypatch.setattr(rebuild.sync, "check_legacy_source", Mock(return_value=None))
     dest = tmp_path / "shared"
     original_mkdir = type(dest).mkdir
     def concurrent_mkdir(path, *args, **kwargs):
