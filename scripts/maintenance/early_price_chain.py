@@ -27,18 +27,38 @@ def run(mode):
             if mode == "upgrade":
                 ddl = ddl[ddl.index("CREATE OR REPLACE VIEW") :]
             c.execute(ddl)
-        check(
-            "select count(*),sum(anchors),count(distinct ts_code) from features.early_price_regimes_v1",
-            (28, 3797, 27),
-        )
         source = "features.early_price_chain"
         if mode != "verify":
             c.execute(
                 "create temp table panel on commit drop as table features.early_price_chain"
             )
             source = "panel"
-        # Keep the original frozen cohort test. The only other accepted state is
-        # the exact Tushare-only backfill. No return may cross an unpriced bar.
+        # 600652 has two independently matched observations inside an existing
+        # interval. A freshly installed cohort includes both extra anchors.
+        c.execute(
+            f"""select count(*),count(*) filter(where divisor=10 and
+                 price_status='observed' and link_status='ok'
+                 and (trade_date,raw_close,tiny_close) in
+                 (('19910220'::date,220.70,22.07),('19910221'::date,221.80,22.18)))
+                 from {source} where ts_code='600652.SH'
+                 and trade_date between '19910220' and '19910221'"""
+        )
+        matches = c.fetchone()
+        if matches not in ((0, 0), (2, 2)):
+            raise ValueError("Incomplete or invalid 600652 quotes")
+        extra = matches[0]
+        c.execute(
+            """select count(*),sum(anchors),count(distinct ts_code),
+                      sum(anchors) filter (where ts_code='600652.SH' and divisor=10)
+               from features.early_price_regimes_v1"""
+        )
+        cohort = c.fetchone()
+        approved = {(28, 3797, 27, 331)}
+        if extra:
+            approved.add((28, 3799, 27, 333))
+        if cohort not in approved:
+            raise ValueError(("Unexpected price regime coverage", cohort))
+        # No return may cross an unpriced bar.
         c.execute(
             f"""select ts_code,trade_date from {source}
             where tiny_close is null and price_status='review'
@@ -83,7 +103,7 @@ def run(mode):
         count(*) filter(where price_status='review'),count(research_return),
         count(*) filter(where price_status<>'review' and unit_close*unit_adj_factor is distinct from raw_close*raw_factor)
         from {source}""",
-            (18110, 18110, 348, 3759, 3, 310, 17730, 0)
+            (18110 + extra, 18110 + extra, 348, 3759 + extra, 3, 310, 17730 + extra, 0)
             if additions
             else (17801, 17801, 286, 3514, 3, 1, 17759, 0),
         )
