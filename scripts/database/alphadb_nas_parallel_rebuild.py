@@ -45,6 +45,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from alphahome.common.config_manager import get_database_url
 from alphahome.common.run_models import fingerprint
 from scripts.database import alphadb_nas_logical_sync as sync
+from scripts.database.alphadb_transfer_policy import check_listing
 
 LOGGER = logging.getLogger("alphadb_nas_parallel_rebuild")
 
@@ -437,6 +438,7 @@ def create_slot_and_dump(
     verbose: bool,
 ) -> dict:
     validate_names(slot_name)
+    sync.check_legacy_source(local_url)
     identity = source_id(local_url)
     if dump_dir.exists():
         raise RuntimeError(f"dump 目录已存在，请更换 --dump-dir 或先清理: {dump_dir}")
@@ -629,6 +631,12 @@ def restore_dump(
     restore_jobs: int,
     verbose: bool,
 ) -> None:
+    listing = subprocess.run(
+        [pg_restore_bin, "--list", str(dump_dir)],
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    check_listing(listing.stdout)
     cmd = [
         pg_restore_bin,
         "-j",
@@ -967,6 +975,7 @@ def main() -> int:
     if not 0 <= args.proxy_port <= 65535:
         raise ValueError("无效的代理端口")
     local_url = local_database_url()
+    sync.check_legacy_source(local_url)
     nas_url = nas_database_url()
     nas_admin_url = replace_database_in_url(nas_url, "postgres")
     source, target = pg_options(local_url), pg_options(nas_url)
