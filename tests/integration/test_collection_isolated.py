@@ -31,7 +31,7 @@ async def exercise(url, manifest):
         )
         adapter = FactoryAdapter(Factory, db)
         automatic = [j for j in index(manifest).values() if "schedule" in j]
-        assert len(automatic) == 40
+        assert len(automatic) == 39
         end = date(2026, 12, 30)
         for job in automatic:
             task = await Factory.create_task_instance(
@@ -94,7 +94,7 @@ async def exercise(url, manifest):
                 assert observed == original
             else:
                 original = observed
-        print("contract_count=40 isolated_calendar=", observed, "rerun=same")
+        print("contract_count=39 isolated_calendar=", observed, "rerun=same")
     finally:
         await Factory.shutdown()
 

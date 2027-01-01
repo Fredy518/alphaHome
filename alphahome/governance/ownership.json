@@ -51,6 +51,11 @@
       "tinysoft_stock_minute"
     ]
   },
+  "msci_suspended": {
+    "kind": "manual_only",
+    "reason": "暂停 MSCI 六条指数日线，保留历史，独立授权的本地文件仅供显式操作",
+    "tasks": ["msci_global_equity_net_return"]
+  },
   "world_calendar": {
     "kind": "auto",
     "reason": "全球交易日历，先于行情核对",
@@ -88,7 +93,6 @@
       "ishares_allocation_fund_benchmark",
       "ishares_us_nav_snapshots",
       "mofjp_jgb_yield_curve",
-      "msci_global_equity_net_return",
       "yahoo_global_reference_indices"
     ]
   },

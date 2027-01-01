@@ -75,6 +75,16 @@ async def test_one_batch_no_rounding_overwrite(tmp_path):
         await task.get_batch_list(end_date="20261229")
 
 
+async def test_paused_for_unattended_collection(tmp_path):
+    task, _, _ = fixture(tmp_path)
+    assert task.daily_update_cadence == "manual_only"
+    assert (await task.execute())["status"] == "expected_skip"
+    task.task_specific_config.clear()
+    assert (await task.execute(explicit_delivery=True))["reason"] == "msci_daily_paused"
+    assert not await task.get_batch_list(end_date="20261229")
+    task.db.fetch.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "options",
     [{"level": "Price"}, {"currency": "EUR"}, {"permit": False}, {"omit": True}],

@@ -19,7 +19,6 @@ PROBES = {
     "cboe_global_risk_indices",
     "coinbase_btc_usd_daily",
     "kraken_xbt_usd_daily",
-    "msci_global_equity_net_return",
     "bis_global_policy_rates",
     "yahoo_index_sp500_total_return",
     "yahoo_global_etf_returns",

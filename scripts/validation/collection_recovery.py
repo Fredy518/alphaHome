@@ -22,10 +22,6 @@ def run(manifest, out):
                     "massive.stock_us_basic",
                     "snapshot_date between '2026-12-11' and '2026-12-24'",
                 ),
-                (
-                    "msci.global_equity_net_return",
-                    "date between '2026-12-04' and '2026-12-18'",
-                ),
                 ("tushare.hk_basic", "true"),
             ):
                 path = Path(temp) / (table.replace(".", "_") + ".csv")

@@ -158,6 +158,7 @@ class YahooAllocationETF(KeyedSeriesTask):
 
 @task_register()
 class MSCIGlobalEquity(KeyedSeriesTask):
+    daily_update_cadence = "manual_only"
     # Do not fan out a rejected request over all six codes.
     default_concurrent_limit = 1
     access_denied_status = None
@@ -169,10 +170,17 @@ class MSCIGlobalEquity(KeyedSeriesTask):
     default_start_date = "19970101"  # Earliest date accepted by the public daily-level service.
     api_url = "https://app2.msci.com/products/service/index/indexmaster/getLevelDataForGraph"
 
+    async def execute(self, stop_event=None, **kwargs):
+        # Older bulk runners discover every fetcher, including manual-only ones.
+        if not self.task_specific_config.get("msci_delivery") or not kwargs.pop("explicit_delivery", False):
+            return {"status": "expected_skip", "reason": "msci_daily_paused", "rows": 0}
+        return await super().execute(stop_event=stop_event, **kwargs)
+
     async def get_batch_list(self, **kwargs):
         delivery = self.task_specific_config.get("msci_delivery")
         if delivery is None:
-            return await super().get_batch_list(**kwargs)
+            self._smart_skip_reason = "msci_daily_paused"
+            return []
         if not delivery or self.update_type != UpdateTypes.SMART:
             raise ValueError("msci_delivery_requires_smart")
         from ...sources.msci_delivery import prepare_delivery

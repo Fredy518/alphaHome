@@ -33,7 +33,9 @@ def ok():
 def test_coverage(manifest):
     owners = resp.assignments(*configuration())
     assert len(owners) == 237
-    assert len([r for r in owners.values() if r["kind"] == "auto"]) == 40
+    assert owners["msci_global_equity_net_return"]["owner"] == "msci_suspended"
+    assert not any(j["task"]=="msci_global_equity_net_return" for j in c.index(manifest).values())
+    assert len([r for r in owners.values() if r["kind"] == "auto"]) == 39
     assert owners["tushare_others_hktradecal"]["partition"] == "HKEX"
     assert "HKEX" not in owners["tushare_others_tradecal"]["partition"]
     assert owners["fred_macro_ted"]["kind"] == "historical"
@@ -42,9 +44,9 @@ def test_coverage(manifest):
     assert owners["wind_p0_observation"]["kind"] == "on_demand"
     assert (
         sum(len(j["series"]) for j in c.index(manifest).values() if "schedule" in j)
-        == 188
+        == 182
     )
-    assert manifest["summary"]["planned_factory"] == 92
+    assert manifest["summary"]["planned_factory"] == 91
 
 
 @pytest.mark.parametrize("drift", ["remove", "duplicate", "unknown", "expand", "clock"])
@@ -86,7 +88,7 @@ def test_business_clocks(manifest):
     )
     assert c.cutoff("xnys", stamp(6).replace(day=28), monday) == date(2026, 12, 25)
     assert not c.schedule(manifest, stamp(5), session=monday)["due"]
-    assert len(c.schedule(manifest, stamp(), session=monday)["due"]) == 40
+    assert len(c.schedule(manifest, stamp(), session=monday)["due"]) == 39
     with pytest.raises(ValueError):
         c.schedule(manifest, stamp().replace(tzinfo=None))
 
@@ -98,14 +100,14 @@ async def test_missing_calendar_is_local(manifest, tmp_path):
     adapter = AsyncMock(return_value=ok())
     runner = c.Runner(manifest, tmp_path, "test", clock=stamp)
     report = await runner.poll(adapter, session=denied)
-    assert len(report["runs"]) == 34 and len(report["issues"]) == 6
+    assert len(report["runs"]) == 33 and len(report["issues"]) == 6
     assert not report["ok"]
 
 
 async def test_cycle_retries_and_version_isolation(manifest, tmp_path):
     ts = stamp()
     runner = c.Runner(manifest, tmp_path, "unit", clock=lambda: ts)
-    key = "world_markets/msci_global_equity_net_return"
+    key = "world_markets/ecb_global_fx_reference"
     calls = []
 
     async def adapter(job, end):
@@ -114,7 +116,7 @@ async def test_cycle_retries_and_version_isolation(manifest, tmp_path):
 
     first = await runner.poll(adapter, session=monday)
     assert (
-        not first["ok"] and len(first["runs"]) == 40 and list(first["issues"]) == [key]
+        not first["ok"] and len(first["runs"]) == 39 and list(first["issues"]) == [key]
     )
     assert not (await runner.poll(adapter, session=monday))["runs"]
     ts += timedelta(minutes=45)
@@ -123,16 +125,16 @@ async def test_cycle_retries_and_version_isolation(manifest, tmp_path):
     assert not (await runner.poll(adapter, session=monday))["runs"]
     ts += c.ONE
     report = await runner.poll(AsyncMock(return_value=ok()), session=monday)
-    assert report["ok"] and len(report["runs"]) == 38
+    assert report["ok"] and len(report["runs"]) == 37
     assert all(r["mode"] == "replay" for r in report["runs"])
-    assert len(list((runner.root / "attempts").glob("*.start.json"))) == 79
+    assert len(list((runner.root / "attempts").glob("*.start.json"))) == 77
     assert (
         len(
             c.schedule(manifest, ts + 7 * c.ONE, runner.history(), session=monday)[
                 "due"
             ]
         )
-        == 39
+        == 38
     )
     assert (
         len(
@@ -140,7 +142,7 @@ async def test_cycle_retries_and_version_isolation(manifest, tmp_path):
                 "due"
             ]
         )
-        == 40
+        == 39
     )
     with pytest.raises(ValueError, match="journal_drift"):
         c.Runner(manifest, tmp_path, "other", clock=stamp).history()
@@ -161,7 +163,7 @@ async def test_uncertain_commit_never_auto_retried(manifest, tmp_path):
     check = await r.poll(stub, session=monday)
     assert sorted(check["issues"].values()) == ["committed_pending", "unknown"]
     ts += c.ONE
-    assert len((await r.poll(stub, session=monday))["runs"]) == 36
+    assert len((await r.poll(stub, session=monday))["runs"]) == 35
     path = r.root / "latest.json"
     assert "must-never-log" not in path.read_text("utf8")
     row = read(path)
@@ -236,7 +238,7 @@ def test_preflight_cannot_use_laptop(monkeypatch, tmp_path):
 async def test_denied_one_source_only(manifest, tmp_path):
     ts = stamp()
     runner = c.Runner(manifest, tmp_path, "demo", clock=lambda: ts)
-    key = "world_markets/msci_global_equity_net_return"
+    key = "world_markets/ecb_global_fx_reference"
 
     async def adapter(job, day):
         if job["id"] == key:
@@ -248,7 +250,7 @@ async def test_denied_one_source_only(manifest, tmp_path):
     ts += c.ONE
     report = await runner.poll(adapter, session=monday)
     assert report["plan"]["held"][key] == "provider_denied"
-    assert len(report["runs"]) == 37
+    assert len(report["runs"]) == 36
     assert runner.history()[key]["http_status"] == 403
 
 

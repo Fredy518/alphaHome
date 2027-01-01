@@ -1,4 +1,4 @@
-"""Offline recovery of an interior US gap, a late index and a Hong Kong snapshot.
+"""Offline recovery of an interior US gap and a Hong Kong snapshot.
 
 The input is CSV exported by the read-only harness to a temporary local folder.
 Only the provider response boundary and Massive's wall clock are substituted.
@@ -22,7 +22,6 @@ from alphahome.governance.world import FactoryAdapter
 CASES = {
     "massive_stock_us_daily": ("trade_date", "2026-12-24"),
     "massive_stock_us_basic": ("snapshot_date", "2026-12-24"),
-    "msci_global_equity_net_return": ("date", "2026-12-18"),
     "tushare_hk_basic": (None, None),
 }
 
@@ -58,16 +57,6 @@ async def recover(db, adapter, job, folder, monkeypatch):
         async def response(self, params, stop_event=None):
             key = date.fromisoformat(params["date"])
             return await frame(f"where {col}=$1", key)
-    elif schema == "msci":
-        exclude = "date <= date '2026-12-15'"
-
-        async def response(self, params, stop_event=None):
-            return await frame(
-                "where series_id=$1 and date between $2 and $3",
-                params["symbol"],
-                date.fromisoformat(params["start_date"]),
-                date.fromisoformat(params["end_date"]),
-            )
     else:
         exclude = "ts_code<>(select min(ts_code) from fixture.hk_basic)"
 
