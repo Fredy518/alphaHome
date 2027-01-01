@@ -1,6 +1,7 @@
 """Preview, install or recheck the early Shanghai price chain."""
 
 import argparse
+import hashlib
 from pathlib import Path
 import psycopg2
 from alphahome.common.config_manager import get_database_url
@@ -36,8 +37,37 @@ def run(mode):
                 "create temp table panel on commit drop as table features.early_price_chain"
             )
             source = "panel"
+        # Keep the original frozen cohort test. The only other accepted state is
+        # the exact Tushare-only backfill. No return may cross an unpriced bar.
+        c.execute(
+            f"""select ts_code,trade_date from {source}
+            where tiny_close is null and price_status='review'
+            order by ts_code collate "C",trade_date"""
+        )
+        additions = c.fetchall()
+        if additions:
+            keys = "".join(f"{code}|{day.isoformat()}\n" for code, day in additions)
+            if len(additions) != 309 or hashlib.sha256(keys.encode()).hexdigest() != (
+                "3706140bffbf1986307fbc7a175e2b9a6a3d3862272d562c8454e709e495d08f"
+            ):
+                raise ValueError("Unverified change to early price coverage")
+            check(
+                f"""select count(*) from {source} where price_status='review'
+                and (unit_close is not null or research_return is not null)""",
+                (0,),
+            )
+        # 600605's first priced observation follows a raw bar outside the
+        # anchored unit regime. It cannot establish an extra face-value change.
+        unpriced = "divisor<>prev_divisor and link_status='price_review'"
+        check(
+            f"""select count(*),count(*) filter(where ts_code='600605.SH'
+            and trade_date='19920508' and prev_date='19920505' and research_return is null)
+            from {source} where {unpriced}""",
+            (1, 1) if additions else (0, 0),
+        )
+        switches = "divisor<>prev_divisor and link_status<>'price_review'"
         for name, condition in [
-            ("switches", "divisor<>prev_divisor"),
+            ("switches", switches),
             ("review", "link_status like '%review'"),
             ("bridges", "price_status='bridged'"),
             ("panel", "true"),
@@ -53,7 +83,9 @@ def run(mode):
         count(*) filter(where price_status='review'),count(research_return),
         count(*) filter(where price_status<>'review' and unit_close*unit_adj_factor is distinct from raw_close*raw_factor)
         from {source}""",
-            (17801, 17801, 286, 3514, 3, 1, 17759, 0),
+            (18110, 18110, 348, 3759, 3, 310, 17730, 0)
+            if additions
+            else (17801, 17801, 286, 3514, 3, 1, 17759, 0),
         )
         check(
             f"""select count(*),count(research_return),count(*) filter(where
@@ -61,7 +93,7 @@ def run(mode):
         or abs(research_return*100-pct_chg)>.03 or prev_divisor<>divisor*10)
         from (select *,lag(unit_adj_factor) over w pf,lag(unit_close) over w pc
         from {source} window w as(partition by ts_code order by trade_date)) a
-        where divisor<>prev_divisor""",
+        where {switches}""",
             (28, 28, 0),
         )
         check(
