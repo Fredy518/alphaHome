@@ -41,6 +41,20 @@ FACT_TASKS = ("etf_product_facts_current", "lof_product_facts_current")
 GOOD = {"success", "no_op", "expected_no_data", "expected_skip"}
 
 
+def required_month(connection, run_date: date, *, observed_at: datetime | None = None) -> date:
+    """A closed month is due only after its first following SSE decision time."""
+    month = monthly.last_complete_month(run_date)
+    dates = monthly.schedule(month, monthly._sessions(connection, month, month))
+    decision = datetime.fromisoformat(dates["decision_cutoff"])
+    clock = observed_at or datetime.now(TZ)
+    if clock.tzinfo is None:
+        raise ValueError("monthly verification requires a timezone-aware clock")
+    # A historical check must not apply a later decision to an earlier run day.
+    if decision.astimezone(TZ).date() > run_date or clock <= decision:
+        return monthly.last_complete_month(month)
+    return month
+
+
 def status(url: str, run_date: date) -> dict:
     with psycopg2.connect(url) as conn:
         conn.set_session(readonly=True)
@@ -53,12 +67,13 @@ def status(url: str, run_date: date) -> dict:
             q.execute("SELECT max(maintenance_month) FROM fund_pool_on.etf_usable_pool_monthly_batch "
                       "WHERE policy->>'version'=%s", (monthly.POLICY["version"],))
             month = q.fetchone()[0]
+            due_month = required_month(conn, run_date)
             q.execute("SELECT max(snapshot_date) FROM fund_pool_off.pool_membership_current")
             off_date = q.fetchone()[0]
     return {"run_date": str(run_date), "cutoff": str(cutoff), "collection_tasks": COLLECTION_TASKS,
             "periodic_collection_tasks": PERIODIC_COLLECTION_TASKS if run_date.weekday() >= 5 else (),
             "fact_tasks": FACT_TASKS, "on_daily_date": str(daily_date),
-            "on_monthly_month": str(month), "off_date": str(off_date)}
+            "on_monthly_month": str(month), "required_month": str(due_month), "off_date": str(off_date)}
 
 
 def verify(url: str, run_date: date) -> dict:
@@ -67,7 +82,7 @@ def verify(url: str, run_date: date) -> dict:
     checks = {
         "on_daily_latest": state["on_daily_date"] == state["cutoff"],
         "off_latest": state["off_date"] == state["cutoff"],
-        "monthly_latest": state["on_monthly_month"] == str(monthly.last_complete_month(run_date)),
+        "monthly_latest": state["on_monthly_month"] == state["required_month"],
     }
     with psycopg2.connect(url) as conn:
         conn.set_session(readonly=True)
@@ -192,8 +207,8 @@ def maintain(url: str, run_date: date, output: Path, *, collect_sources=True, sc
             for field in ("on_daily_date", "off_date"):
                 if after[field] != manifest["cutoff"]:
                     errors[field] = "committed pool date differs from required cutoff"
-            if after["on_monthly_month"] != str(monthly.last_complete_month(run_date)):
-                errors["on_monthly_month"] = "latest complete month is not covered"
+            if after["on_monthly_month"] != after["required_month"]:
+                errors["on_monthly_month"] = "monthly batch does not match the SSE decision window"
             final = {"status": "error" if errors else "success", "results": results,
                      "errors": errors, "after": after}
             off.save(output / "result.json", final)

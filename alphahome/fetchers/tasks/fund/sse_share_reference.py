@@ -60,7 +60,9 @@ async def complete_sse_market(task, frame, end):
     if frame.empty or not 0 <= (date.today() - day).days <= 7:
         return frame
     codes = frame.loc[frame.trade_date == end, "ts_code"]
-    if not codes.str.fullmatch(r"15\d{4}\.SZ").any() or codes.str.endswith(".SH").any():
+    # 508xxx REITs arrive separately. They cannot certify the ETF/monetary reports.
+    reits = codes.str.fullmatch(r"508\d{3}\.SH")
+    if not codes.str.fullmatch(r"15\d{4}\.SZ").any() or (codes.str.endswith(".SH") & ~reits).any():
         return frame
     values, folder = await asyncio.to_thread(load_sse_reference, day)
     zeroes = sorted(code for code, amount in values.items() if amount == 0)
@@ -81,6 +83,7 @@ async def complete_sse_market(task, frame, end):
     existing = await task.db.fetch("""
         SELECT ts_code, fd_share FROM rawdata.fund_share
         WHERE trade_date = $1 AND right(ts_code, 3) = '.SH'
+          AND ts_code !~ '^508[0-9]{3}[.]SH$'
     """, day)
     if any(values.get(code) != amount or code not in values for code, amount in existing):
         raise ValueError("fund_share_sse_stored_value_conflict")
@@ -90,6 +93,7 @@ async def complete_sse_market(task, frame, end):
         WHERE s.trade_date = (SELECT max(cal_date) FROM rawdata.others_calendar
                               WHERE exchange='SSE' AND is_open=1 AND cal_date < $1)
           AND right(s.ts_code, 3) = '.SH' AND s.fd_share > 0
+          AND s.ts_code !~ '^508[0-9]{3}[.]SH$'
     """, day)
     if not expected or any(code not in values or values[code] <= 0 for code, in expected):
         raise ValueError("fund_share_sse_previous_active_missing")

@@ -24,6 +24,7 @@ import pandas as pd
 from ...sources.tushare.tushare_task import TushareTask
 from alphahome.common.constants import UpdateTypes
 from .sse_share_reference import complete_sse_market
+from .share_listings import include_listings, listing_keys, shanghai_today
 from alphahome.common.task_system.task_decorator import task_register
 from ...tools.calendar import get_last_trade_day, get_next_trade_day, get_trade_cal
 from .szse_share_reference import load_szse_reference, normalize_share_rows, reconcile_share_dates
@@ -181,7 +182,12 @@ class TushareFundShareTask(TushareTask):
         sz_codes = set(data.loc[data.ts_code.str.endswith(".SZ") & data.ts_code.str.startswith("15"), "ts_code"])
         if not sz_codes:
             return data[data.trade_date.between(start_ts, end_ts)].reset_index(drop=True)
-        reference = await asyncio.to_thread(load_szse_reference, start_ts, end_ts, sz_codes)
+        listings = {}
+        if not single_code and getattr(self, "update_type", None) == UpdateTypes.SMART:
+            listings = await listing_keys(self.db, start_ts.date(), end_ts.date(), sz_codes, shanghai_today())
+        reference = await asyncio.to_thread(
+            load_szse_reference, start_ts, end_ts, sz_codes | {code for code, _ in listings}
+        )
         calendar = await get_trade_cal(start_date=query["start_date"], end_date=query["end_date"], exchange="SZSE", db_manager=calendar_db)
         if calendar.empty or not {"cal_date", "is_open"}.issubset(calendar.columns):
             raise ValueError("fund_share_reference_calendar_missing")
@@ -257,6 +263,9 @@ class TushareFundShareTask(TushareTask):
             allow_exchange_value_corrections=True,
             allow_exchange_missing_rows=True,
         )
+        result = include_listings(result, reference, listings, days)
+        if listings:
+            self.logger.info("fund_share 深交所核实新上市 ETF 首日份额 %s", result.attrs["szse_listing_keys"])
         if termination_rows:
             evidence = dict(result.attrs)
             evidence["unverified_termination_rows"] = [
