@@ -42,7 +42,7 @@ SELECT * FROM x WHERE date >= DATE '2026-12-01' ORDER BY date, series_id;
 - 发生未识别的历史修订时，先比较两次完整下载、独立行情和发行人事件。不可直接删除旧记录重试。错误触发条件清除后可手动重跑。以下命令在仓库根目录运行，首次无写入提交，第二条为已授权的受限写入。任务已注册时不要重复注册。
 
 ```powershell
-$store = 'E:\ResearchHub\AlphaHome\v1.5.0\etf-close-laptop'
+$store = Join-Path $HOME '.alphahome\etf-close-laptop'
 & .\.venv\Scripts\python.exe -E -s -B -m scripts.production.etf_close --root $store
 & .\.venv\Scripts\python.exe -E -s -B -m scripts.production.etf_close --root $store --apply --force
 Get-ScheduledTaskInfo -TaskName AlphaHome-ETF-Close-Laptop

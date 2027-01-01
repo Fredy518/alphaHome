@@ -59,12 +59,13 @@ JOBS = {
     "AlphaHome-Governance-heartbeat": ("launch.py", "晨报时效独立核对"),
     "AlphaHome-Governance-settle": ("launch.py", "只读日间复验"),
     "AlphaHome-NAS-Mirror": ("run_nas_mirror.ps1", "镜像，仅列出"),
+    "ResearchHub-AlphaDB-ReplicaCheck": ("replica_watch.py", "三端只读差异检查，独立于连续观察计分"),
     "ResearchHub-AlphaDB-Observation-*": ("ob_observe.py", "限时观察，不算常设覆盖"),
 }
 PS = r"""
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $ErrorActionPreference='Stop'
-$items=@(Get-ScheduledTask | Where-Object { $_.TaskName -like 'AlphaHome-*' -or $_.TaskName -like 'ResearchHub-AlphaDB-Observation-*'} |
+$items=@(Get-ScheduledTask | Where-Object { $_.TaskName -like 'AlphaHome-*' -or $_.TaskName -like 'ResearchHub-AlphaDB-Observation-*' -or $_.TaskName -eq 'ResearchHub-AlphaDB-ReplicaCheck'} |
 ForEach-Object {
     $t=$_; $i=$t|Get-ScheduledTaskInfo
     $actions=@(foreach($a in $t.Actions) {
@@ -102,7 +103,7 @@ def inventory_windows():
             name,
             (
                 JOBS["ResearchHub-AlphaDB-Observation-*"]
-                if name.startswith("ResearchHub-")
+                if name.startswith("ResearchHub-AlphaDB-Observation-")
                 else ("", "待登记")
             ),
         )

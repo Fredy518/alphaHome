@@ -46,7 +46,7 @@ python scripts/database/alphadb_nas_logical_sync.py status
 注意：
 
 - 如果脚本提示需要重启 PostgreSQL，这是正常的。`wal_level` 变更必须重启后才能生效。
-- Windows 防火墙仍需允许 NAS `192.168.5.6` 访问本机 PostgreSQL `5432/tcp`。
+- 旧流程依赖 NAS 访问本机 PostgreSQL 的网络例外。现行方案无须为此开放入站端口。
 
 ## sync-now 做什么
 

@@ -176,6 +176,7 @@ def catalog(evidence, observation):
     # Laptop-only subset of the existing yahoo_global_etf_returns obligation.
     # The desktop must take over the whole series list, without a second writer.
     known.add(ETF_BRIDGE)
+    known.add("ResearchHub-AlphaDB-ReplicaCheck")
     gaps = ["unclassified:" + k for k in sorted(active - known)]
     if pair[0] not in active:
         gaps.append("inactive:" + pair[0])

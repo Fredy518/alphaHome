@@ -55,11 +55,15 @@ class IntermittentFeed(Feed):
     def __init__(self):
         super().__init__()
         self.days = []
+        self.first_saved = asyncio.Event()
 
     async def query(self, *, stock, begin_time, **kwargs):
         day = begin_time[:10]
         self.days.append(day)
         if day == "2027-01-01" and self.days.count(day) == 1:
+            # This case specifically tests a timeout *after* the first commit.
+            # Two ready futures can otherwise be consumed in either order.
+            await asyncio.wait_for(self.first_saved.wait(), timeout=15)
             raise TimeoutError("isolated one-shot timeout")
         return await super().query(stock=stock, begin_time=begin_time, **kwargs)
 
@@ -163,7 +167,16 @@ async def test_minute_install_routing_and_partition_replay(tmp_path, monkeypatch
                     stream_update_types=[UpdateTypes.MANUAL],
                     stream_save_batch_size=1,
                 )
+                persist = streaming._save_data
+
+                async def signal_commit(*args, **kwargs):
+                    result = await persist(*args, **kwargs)
+                    feed.first_saved.set()
+                    return result
+
+                monkeypatch.setattr(streaming, "_save_data", signal_commit)
                 first = await streaming.execute(ts_codes=["600000.SH"])
+                assert feed.first_saved.is_set()
                 assert (
                     first["status"] == "partial_success" and first["retryable_failed_batches"] == 1
                 ), first

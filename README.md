@@ -1,5 +1,7 @@
 # AlphaHome
 
+当前候选版本为 **v1.5.0-rc.1**（Python 包版本为 1.5.0rc1）。[候选版本说明](docs/architecture/release-1.5-rc1.md)列出升级范围、隔离验收和生产交接条件。安装候选包不会更改生产数据库、切换镜像源或登记定时任务。
+
 AlphaHome 是一个面向个人和内部投研环境的量化数据与离线特征生产平台。当前重点是稳定地采集多源金融数据、写入 PostgreSQL/AlphaDB、生成离线特征和 PIT 数据，并通过生产脚本支持日常更新、修复和因子补算。
 
 ## 当前能力
@@ -32,7 +34,7 @@ uv lock --check --offline
 
 后续命令中的 `python` 指上述候选环境解释器。完整环境和最低版本验证见[可复现运行环境](docs/development/reproducible-runtime.md)。
 
-### 1.4.0 首次使用
+### 首次使用
 
 在仓库根目录预览清晨计划，无需访问数据库或供应商。
 
