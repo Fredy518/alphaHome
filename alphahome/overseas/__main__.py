@@ -13,6 +13,7 @@ from uuid import uuid4
 from . import governance, panels, sources, verify, warehouse
 from .sources import save, now
 from .panels import check
+from .registry import CADENCE
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -30,16 +31,6 @@ def data_root():
 
 
 ROOT = data_root()
-CADENCE = {
-    "french": 7,
-    "fred": 7,
-    "q5": 30,
-    "macro": 7,
-    "members": 7,
-    "capital": 30,
-    "library": 30,
-    "jkp": 30,
-}
 STATE = ROOT / "last_success.json"
 
 
@@ -93,6 +84,11 @@ def worker(run, group, module):
 
 
 def stage(run, group):
+    if group == "jst":
+        from . import jst
+
+        jst.stage(ROOT, run)
+        return
     if group in ("french", "fred"):
         getattr(sources, group)(ROOT, run)
     else:
@@ -184,8 +180,21 @@ def certify(run, report):
     }
     if not completed:
         return
-    governance.scan(run, apply=True)
-    evidence = verify.verify(run)
+    if set(completed) == {"jst"}:
+        from . import jst
+
+        with closing(warehouse.connect()) as db, db.cursor() as q:
+            q.execute("set transaction isolation level repeatable read")
+            report_jst = jst.verify(q)
+        evidence = {
+            "status": "passed",
+            "jst": report_jst,
+            "families": {"jst": {"products": 1, "rows": report_jst["stats"]["rows"]}},
+        }
+        save(run / "acceptance.json", evidence)
+    else:
+        governance.scan(run, apply=True)
+        evidence = verify.verify(run)
     check(evidence.get("status") == "passed", "post-publication verification failed")
     ledger = json.loads(STATE.read_text("utf8")) if STATE.exists() else {}
     for group, r in completed.items():
@@ -274,7 +283,7 @@ def main():
         run.mkdir(parents=True)
     try:
         if args.verify:
-            report = verify.verify(run)
+            report = verify.verify(run, check_jst=True)
             print(report["status"])
             return 0
         groups = args.preview or args.refresh or list(CADENCE)

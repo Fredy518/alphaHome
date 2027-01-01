@@ -4,6 +4,8 @@
 
 ## 研究查询
 
+2027-01-01 新增 [JST Macrohistory 年度面板、研究视图与版本查询](jst-macrohistory.md)。下列 1.3.0 上线记录保持原始口径。
+
 | 数据对象 | 查询入口 | 限制 |
 |---|---|---|
 | 原有美国 FF3、FF5、Mom、规模、30/49 行业及 SIC | [主表使用手册](kenfrench-p0.md) | 继续使用已有 kenfrench 和 rawdata，12 个数据集及 2 个 SIC 文件 |
