@@ -8,7 +8,7 @@ The active tables and the new generation receipt commit in one transaction.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 import datetime as dt
 import gzip
 import hashlib
@@ -53,6 +53,10 @@ class Blocked(Exception):
 
 class MirrorBusy(Blocked):
     """A different session owns the target's advisory lock."""
+
+
+class RelayUnavailable(Exception):
+    """Temporary connection loss; retry with a fresh, fully verified tunnel."""
 
 
 def require(condition, reason):
@@ -202,9 +206,15 @@ def connection(profile, side, *, writable=False):
     )
     if not target:
         require(u.hostname in ("localhost", "127.0.0.1", "::1"), "non-local source")
+    host, port = u.hostname, u.port or 5432
+    if target:
+        from .alphadb_mirror_route import Forwarded
+
+        if isinstance(profile, Forwarded):
+            host, port = profile.destination()
     c = psycopg2.connect(
-        host=u.hostname,
-        port=u.port or 5432,
+        host=host,
+        port=port,
         user=unquote(u.username),
         password=unquote(u.password),
         dbname=expected["database"],
@@ -789,6 +799,9 @@ def inspect(profile, verify=False, *, parallel=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     from . import alphadb_mirror_maintenance as maintenance
+    from .alphadb_mirror_route import tunnel
+
+    parser.add_argument("--tailscale", action="store_true", help="Use the pinned desktop relay")
 
     parser.add_argument(
         "action",
@@ -809,25 +822,32 @@ def main():
     root = Path(profile["spool"])
     result = {"at": timestamp(), "action": args.action}
     try:
-        if args.action == "scheduled":
-            result.update(maintenance.scheduled(profile))
-        elif args.action in ("daily", "weekly", "monthly"):
-            report = maintenance.check(profile, args.action)
-            result.update(
-                status=report["status"], checked=report.get("checked", report.get("objects"))
-            )
-        elif args.action == "enable-delta":
-            result.update(delta.enable(profile))
-        elif args.action in ("run", "full"):
-            result.update(sync(profile, full=args.action == "full"))
-        else:
-            result.update(inspect(profile, args.action == "verify", parallel=True))
+        if args.tailscale:
+            result["route"] = "tailscale_ssh"
+            require(args.action in ("status", "run", "daily", "scheduled"),
+                    "this operation needs the enrolled LAN route")
+        with (tunnel(profile) if args.tailscale else nullcontext(profile)) as connected:
+            if args.action == "scheduled":
+                result.update(maintenance.scheduled(connected))
+            elif args.action in ("daily", "weekly", "monthly"):
+                report = maintenance.check(connected, args.action)
+                result.update(
+                    status=report["status"], checked=report.get("checked", report.get("objects"))
+                )
+            elif args.action == "enable-delta":
+                result.update(delta.enable(connected))
+            elif args.action in ("run", "full"):
+                result.update(sync(connected, full=args.action == "full"))
+            else:
+                result.update(inspect(connected, args.action == "verify", parallel=True))
         code = 0 if result["status"] != "difference" else 2
     except (Blocked, policy.TransferBlocked) as exc:
         result.update(status="blocked", reason=str(exc))
         code = 2
-    except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
-        result.update(status="retry", error=type(exc).__name__, sqlstate=exc.pgcode)
+    except (RelayUnavailable, psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+        result.update(
+            status="retry", error=type(exc).__name__, sqlstate=getattr(exc, "pgcode", None)
+        )
         code = 3
     except Exception as exc:
         result.update(

@@ -371,6 +371,8 @@ def check(profile, kind):
 
 
 def scheduled(profile):
+    from .alphadb_mirror_route import Forwarded
+
     root = Path(profile["spool"])
     # A manual transfer can overlap the two-hour trigger. Do not report
     # success until we have acquired the same lock and caught up ourselves.
@@ -387,6 +389,12 @@ def scheduled(profile):
     result["checks"] = []
     now = datetime.now().astimezone()
     for kind in ("daily", "weekly", "monthly"):
+        if kind == "weekly" and isinstance(profile, Forwarded):
+            # The full COPY comparison streams the entire database to the client.
+            # Never advance this watermark on an offsite daily check.
+            if due(root, kind, now, result["generation"]):
+                result["weekly_pending_lan"] = True
+            continue
         # Keep the long scans off the daytime publication path, with catch-up
         # after weekends spent away. Backups use the local database only.
         if kind != "daily" and 8 <= now.hour < 20 and now.weekday() < 5:
