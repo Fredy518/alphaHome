@@ -5,7 +5,7 @@ from .warehouse import connect, signature, SCHEMAS, check
 from .sources import now, save
 
 
-def verify(root):
+def verify(root, *, check_jst=False):
     result = {"at": now(), "families": {}}
     with closing(connect()) as db, db.cursor() as q:
         q.execute("set transaction isolation level repeatable read")
@@ -175,7 +175,13 @@ def verify(root):
             "select count(*),count(distinct payload->>'ts') from overseas_local.records where family='teaching'",
         )
         check(result["spy_sample"] == [(100801, 100801)], "SPY keys")
-        check(len(result["families"]) == 9, "missing family")
+        from .registry import GROUPS
+
+        check(set(result["families"]) - {"jst"} == set(GROUPS) - {"jst"}, "missing family")
+        if check_jst:
+            from . import jst
+
+            result["jst"] = jst.verify(q)
     result.update(ended=now(), status="passed")
     save(root / "acceptance.json", result)
     return result

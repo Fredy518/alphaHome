@@ -41,6 +41,7 @@ NON_INTAKE = {
     "NAS-Mirror",
 }
 DOMAINS = {
+    "jst": "macro_history",
     "french": "portfolio",
     "fred": "macro_vintage",
     "q5": "factor",
@@ -52,6 +53,7 @@ DOMAINS = {
     "jkp": "factor",
 }
 SOURCES = {
+    "jst": "JST Macrohistory",
     "french": "Kenneth French",
     "fred": "FRED-MD/QD",
     "q5": "Global Q",
@@ -229,7 +231,7 @@ def catalog(evidence, observation):
                 domain=DOMAINS[group],
                 provider=MACRO_SOURCE[product] if group == "macro" else SOURCES[group],
                 adapter="native"
-                if group in ("fred", "french")
+                if group in ("fred", "french", "jst")
                 else "fixed"
                 if group == "teaching"
                 else "tidyfinance",
@@ -243,7 +245,7 @@ def catalog(evidence, observation):
                 measures=sorted({r["measure"] for r in rows}),
                 sections=len(rows),
                 policy="personal_noncommercial"
-                if group == "jkp"
+                if group in ("jkp", "jst")
                 else "fixed_sample"
                 if group == "teaching"
                 else "existing_scope",

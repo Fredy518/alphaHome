@@ -141,7 +141,7 @@ def lifecycle(evidence, catalog, out, prior=None):
                 sections=len(items),
                 rows=sum(int(r["rows"]) for r in items),
                 policy="仅个人非商业"
-                if group == "jkp"
+                if group in ("jkp", "jst")
                 else "固定样本"
                 if group == "teaching"
                 else "到期检查",

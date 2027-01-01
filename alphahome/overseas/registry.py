@@ -9,6 +9,7 @@ CADENCE = {
     "capital": 30,
     "library": 30,
     "jkp": 30,
+    "jst": 30,
 }
 
 GROUPS = {
@@ -21,4 +22,5 @@ GROUPS = {
     "library": 4,
     "jkp": 90,
     "teaching": 1,
+    "jst": 1,
 }

@@ -192,8 +192,8 @@ async def test_shared_domestic_edition_journal_and_guard(manifest, tmp_path):
         for k in manifest["summary"]["groups"]
         if k != "teaching"
     }
-    assert len(await runner.phase("overseas", t.date(), adapter, ledger=ledger)) == 8
-    assert len(runner.history()) == 18
+    assert len(await runner.phase("overseas", t.date(), adapter, ledger=ledger)) == 9
+    assert len(runner.history()) == 19
     with pytest.raises(ValueError):
         await runner.phase("world_close", day, adapter)
     with c.exclusive(runner.root), pytest.raises(RuntimeError, match="already_running"):
@@ -283,7 +283,7 @@ def test_native_receipts_not_relabelled_as_published(manifest):
         "manifest_sha256": "a" * 64,
     }
     report = consolidate(manifest, day, overseas=overseas, ledger=ledger, us=us)
-    assert report["by_state"] == {"not_due": 8, "probe_only": 1}
+    assert report["by_state"] == {"not_due": 9, "probe_only": 1}
     assert not report["observation_credit"] and not report["production_writes"]
     ledger["fred"]["date"] = "2026-12-01"
     us["age_days"] = 65

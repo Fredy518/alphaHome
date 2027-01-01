@@ -92,6 +92,9 @@ def test_catalog_handles_phases_without_duplicate_rf_or_static_sample(
     assert rows[intake.RF_TASK]["obligations"] == ["us/" + intake.RF_TASK]
     assert rows["edition.teaching.0"]["obligations"] == []
     assert rows["edition.jkp.0"]["policy"] == "personal_noncommercial"
+    assert rows["edition.jst.0"]["policy"] == "personal_noncommercial"
+    assert rows["edition.jst.0"]["cadence_days"] == 30
+    assert rows["edition.jst.0"]["adapter"] == "native"
     assert rows["edition.fred.0"]["target"] != rows["edition.jkp.0"]["target"]
     assert rows["edition.macro.liquidity"]["provider"] == "Pastor-Stambaugh"
     assert len(rows["tushare_fund_share"]["obligations"]) == 3
@@ -128,7 +131,7 @@ def test_group_due_uses_certification_date_and_no_force(manifest):
                 "obligations"
             ]
         )
-        == 8
+        == 9
     )
     with pytest.raises(ValueError, match="future_ledger"):
         h.due_groups(ledger, date(2026, 12, 29))

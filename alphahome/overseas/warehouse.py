@@ -237,7 +237,8 @@ def append(q, root, run, item, ns):
     if prev:
         if prev[1] == sha:
             return None, 0
-        check(prev[3] and item["version"] >= prev[2], "vintage regression " + product)
+        # JST checks its numeric release (including R10+) before this call.
+        check(prev[3] and (group == "jst" or item["version"] >= prev[2]), "vintage regression " + product)
         q.execute(
             f"""SELECT section,labels,frequency,measure FROM {ns}.section WHERE edition_id=%s""",
             (prev[0],),
@@ -344,7 +345,12 @@ def publish(root, run, groups, expected, commit=False):
                     out["inserted"],
                     flush=True,
                 )
-            eid, n = append(q, root, run, item, ns)
+            if group == "jst":
+                from . import jst
+
+                eid, n = jst.publish(q, root, run, item)
+            else:
+                eid, n = append(q, root, run, item, ns)
             out["editions"] += int(eid is not None)
             out["inserted"] += n
         check(digest("".join(series).encode()) == expected, "plan modified")
