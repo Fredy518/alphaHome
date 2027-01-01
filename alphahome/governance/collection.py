@@ -159,6 +159,7 @@ def terminal(result):
         "error",
         "checked",
         "http_status",
+        "delivery_digest",
     )
     return {k: result[k] for k in allowed if k in result}
 

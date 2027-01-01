@@ -169,7 +169,27 @@ class MSCIGlobalEquity(KeyedSeriesTask):
     default_start_date = "19970101"  # Earliest date accepted by the public daily-level service.
     api_url = "https://app2.msci.com/products/service/index/indexmaster/getLevelDataForGraph"
 
+    async def get_batch_list(self, **kwargs):
+        delivery = self.task_specific_config.get("msci_delivery")
+        if delivery is None:
+            return await super().get_batch_list(**kwargs)
+        if not delivery or self.update_type != UpdateTypes.SMART:
+            raise ValueError("msci_delivery_requires_smart")
+        from ...sources.msci_delivery import prepare_delivery
+
+        self._delivery_rows, self.delivery_digest = await prepare_delivery(
+            self, delivery, pd.Timestamp(kwargs["end_date"]).date()
+        )
+        if self._delivery_rows.empty:
+            self._smart_skip_reason = "msci_verified_unchanged"
+            return []
+        return [{"delivery_digest": self.delivery_digest}]
+
     async def fetch_batch(self, params, stop_event=None):
+        if getattr(self, "task_specific_config", {}).get("msci_delivery") is not None:
+            if not params.get("delivery_digest") or params["delivery_digest"] != self.delivery_digest:
+                raise ValueError("msci_delivery_mismatch")
+            return self._delivery_rows.copy()
         symbol = params["symbol"]
         response = await asyncio.to_thread(requests.get, self.api_url, params={
             "currency_symbol": "USD", "index_variant": "NETR", "start_date": params["start_date"],

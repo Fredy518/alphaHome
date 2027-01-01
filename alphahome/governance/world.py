@@ -134,7 +134,12 @@ def assess_result(job, end, result, before, after):
             "error": "incomplete_batch",
         }
     empty = status == "expected_no_data" and bool(result.get("reason")) and rows == 0
-    if not rows and not (empty and job["task"] in (SPLIT, ISSUER)):
+    verified_export = (
+        job["task"] == "msci_global_equity_net_return"
+        and result.get("reason") == "msci_verified_unchanged"
+        and result.get("delivery_digest")
+    )
+    if not rows and not (empty and (job["task"] in (SPLIT, ISSUER) or verified_export)):
         return {"status": "failed", "error": "uncertified_empty", "rows": 0}
     audit = inspect(job, end, after, before)
     if audit["missing"] or audit["stale"]:
@@ -217,7 +222,14 @@ class FactoryAdapter:
                 "rows": result.get("rows", 0),
             }
         after = snapshot(await self.db.fetch(sql))
+        if getattr(task, "delivery_digest", None):
+            result = dict(result, delivery_digest=task.delivery_digest)
         receipt = assess_result(job, business_day, result, before, after)
+        if receipt.get("checked") and result.get("delivery_digest"):
+            receipt["proof"] = fingerprint(
+                [receipt["proof"], result["delivery_digest"]]
+            )
+            receipt["delivery_digest"] = result["delivery_digest"]
         if recent and receipt.get("checked"):
             cmd, days = recent
             missing = gaps(job, days, await self.db.fetch(cmd, days[0], business_day))
