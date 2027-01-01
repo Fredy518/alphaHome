@@ -858,7 +858,7 @@
       "date"
     ],
     "date": "date",
-    "cadence": "daily",
+    "cadence": "manual_only",
     "requires": [],
     "inputs": []
   },

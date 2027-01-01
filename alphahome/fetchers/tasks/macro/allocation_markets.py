@@ -158,6 +158,7 @@ class YahooAllocationETF(KeyedSeriesTask):
 
 @task_register()
 class MSCIGlobalEquity(KeyedSeriesTask):
+    daily_update_cadence = "manual_only"
     name = "msci_global_equity_net_return"
     table_name = "global_equity_net_return"
     data_source = "msci"
@@ -165,6 +166,15 @@ class MSCIGlobalEquity(KeyedSeriesTask):
     symbols = ("892400", "991000", "891800", "984000", "990100", "990300")
     default_start_date = "19970101"  # Earliest date accepted by the public daily-level service.
     api_url = "https://app2.msci.com/products/service/index/indexmaster/getLevelDataForGraph"
+
+    async def execute(self, stop_event=None, **kwargs):
+        # The legacy bulk launcher also visits manual-only tasks. Keep the
+        # historical series readable without submitting a website request.
+        return {"status": "expected_skip", "reason": "msci_daily_paused", "rows": 0}
+
+    async def get_batch_list(self, **kwargs):
+        self._smart_skip_reason = "msci_daily_paused"
+        return []
 
     async def fetch_batch(self, params, stop_event=None):
         symbol = params["symbol"]
