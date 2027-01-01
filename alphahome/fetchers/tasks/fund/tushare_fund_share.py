@@ -24,6 +24,7 @@ import pandas as pd
 from ...sources.tushare.tushare_task import TushareTask
 from alphahome.common.constants import UpdateTypes
 from .sse_share_reference import complete_sse_market
+from .share_listings import include_listings, listing_keys, shanghai_today
 from alphahome.common.task_system.task_decorator import task_register
 from ...tools.calendar import get_last_trade_day, get_next_trade_day, get_trade_cal
 from .szse_share_reference import load_szse_reference, normalize_share_rows, reconcile_share_dates
@@ -179,7 +180,12 @@ class TushareFundShareTask(TushareTask):
         sz_codes = set(data.loc[data.ts_code.str.endswith(".SZ") & data.ts_code.str.startswith("15"), "ts_code"])
         if not sz_codes:
             return data[data.trade_date.between(start_ts, end_ts)].reset_index(drop=True)
-        reference = await asyncio.to_thread(load_szse_reference, start_ts, end_ts, sz_codes)
+        listings = {}
+        if not single_code and getattr(self, "update_type", None) == UpdateTypes.SMART:
+            listings = await listing_keys(self.db, start_ts.date(), end_ts.date(), sz_codes, shanghai_today())
+        reference = await asyncio.to_thread(
+            load_szse_reference, start_ts, end_ts, sz_codes | {code for code, _ in listings}
+        )
         calendar = await get_trade_cal(start_date=query["start_date"], end_date=query["end_date"], exchange="SZSE")
         if calendar.empty or not {"cal_date", "is_open"}.issubset(calendar.columns):
             raise ValueError("fund_share_reference_calendar_missing")
@@ -255,6 +261,9 @@ class TushareFundShareTask(TushareTask):
             allow_exchange_value_corrections=True,
             allow_exchange_missing_rows=True,
         )
+        result = include_listings(result, reference, listings, days)
+        if listings:
+            self.logger.info("fund_share 深交所核实新上市 ETF 首日份额 %s", result.attrs["szse_listing_keys"])
         if termination_rows:
             evidence = dict(result.attrs)
             evidence["unverified_termination_rows"] = [
@@ -267,7 +276,18 @@ class TushareFundShareTask(TushareTask):
             self.logger.info("fund_share 已退市产品终止日仅保留未认证供应商记录: %s",
                              json.dumps(evidence["unverified_termination_rows"], ensure_ascii=False))
         if not single_code and getattr(self, "update_type", None) == UpdateTypes.SMART:
-            result = await complete_sse_market(self, result, end_ts)
+            added_by_day = {}
+            sessions = result.loc[result.trade_date.between(start_ts, end_ts), "trade_date"]
+            for session in sessions.drop_duplicates().sort_values():
+                if stop_event is not None and stop_event.is_set():
+                    raise asyncio.CancelledError()
+                previous_rows = len(result)
+                result = await complete_sse_market(self, result, pd.Timestamp(session))
+                if len(result) > previous_rows:
+                    added_by_day[pd.Timestamp(session).date().isoformat()] = len(result) - previous_rows
+            if added_by_day:
+                result.attrs["sse_exchange_rows"] = sum(added_by_day.values())
+                result.attrs["sse_exchange_rows_by_day"] = added_by_day
         recovered = result.attrs.get('exchange_missing_rows_recovered', [])
         if recovered:
             self.logger.warning('fund_share 供应商缺失日期由交易所原始逐日记录补齐: %s',
