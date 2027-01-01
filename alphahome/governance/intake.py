@@ -14,7 +14,7 @@ from pathlib import Path
 from .local import fingerprint, save
 from .planning import configuration
 from .dependencies import DependencyGraph
-from .responsibility import assignments, additions
+from .responsibility import ETF_BRIDGE, assignments, additions
 from ..common.tinysoft_schedule import uses_tinysoft
 
 RF_TASK = "kenfrench_us_bill_monthly_return"
@@ -171,6 +171,9 @@ def catalog(evidence, observation):
     if len(pair) != 1:
         raise ValueError("one observation baseline required")
     known = {"AlphaHome-" + x for x in set(EXTRA.values()) | NON_INTAKE} | set(pair)
+    # Laptop-only subset of the existing yahoo_global_etf_returns obligation.
+    # The desktop must take over the whole series list, without a second writer.
+    known.add(ETF_BRIDGE)
     gaps = ["unclassified:" + k for k in sorted(active - known)]
     if pair[0] not in active:
         gaps.append("inactive:" + pair[0])
@@ -310,7 +313,7 @@ def catalog(evidence, observation):
                 )
             )
     managed = {r["task"] for r in obligations if r["role"] != "compute"}
-    proposed = list(additions(responsibility, reg))
+    proposed = list(additions(responsibility, reg, active=active))
     obligations.extend(proposed)
     graph = DependencyGraph((cfg, reg))
     owners = {

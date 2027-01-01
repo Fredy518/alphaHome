@@ -12,12 +12,13 @@ import requests
 from alphahome.common.constants import UpdateTypes
 from alphahome.common.task_system.task_decorator import task_register
 from alphahome.fetchers.sources.yahoo.yahoo_api import YahooAPI
+from alphahome.fetchers.sources.yahoo.etf_quality import FIRST_TRADE, verified_series
 from .global_allocation_daily import DailyWindowTask, observations
 
 
 ETF_SYMBOLS = tuple("""ACWI AGG BIL BND BNDW BNDX BWX DBC EEM EFA EMB EWJ EWY FXI GLD GSG HYG
 IAGG IAU IEF IGOV IWM LQD MCHI PDBC QQQ SGOV SHY SPY TIP TLT USO UUP VEA VGK VNQ VNQI
-VOO VT VTI VWO WIP""".split())
+VOO VT VTI VWO WIP""".split()) + tuple(FIRST_TRADE)
 
 # Use explicit period boundaries on Yahoo; 'range=max' can be sampled at monthly frequency.
 DATE = {"type": "DATE", "constraints": "NOT NULL"}
@@ -56,12 +57,15 @@ class KeyedSeriesTask(DailyWindowTask):
         return batches
 
 
-def yahoo_history(symbol, start, end, events=False):
+def yahoo_history(symbol, start, end, events=False, *, secondary=False):
     api = YahooAPI()
     params = {"period1": api._to_unix(start), "period2": api._to_unix(end) + 86400, "interval": "1d"}
     if events:
         params["events"] = "div,splits,capitalGains"
-    response = api._get(api.BASE_URL.format(symbol=requests.utils.quote(symbol, safe="")), params)
+    url = api.BASE_URL.format(symbol=requests.utils.quote(symbol, safe=""))
+    if secondary:
+        url = url.replace("https://query1.", "https://query2.", 1)
+    response = api._get(url, params)
     response.raise_for_status()
     result = response.json()["chart"]["result"][0]
     if result["meta"]["symbol"].upper() != symbol.upper() or result["meta"].get("dataGranularity") != "1d":
@@ -88,11 +92,13 @@ def yahoo_frame(result, start, end, *, etf):
             amounts = {}
             for event in entries:
                 day = local_dates([event["date"]])[0]
+                if not pd.Timestamp(start).date() <= day <= pd.Timestamp(end).date():
+                    continue  # A provider can include an event just outside the requested window.
                 if kind == "splits":
                     amounts[day] = amounts.get(day, 1) * event["numerator"] / event["denominator"]
                 else:
                     amounts[day] = amounts.get(day, 0) + event["amount"]
-            if set(amounts) - set(dates):
+            if set(amounts) - set(frame.loc[frame.value.notna(), "date"]):
                 raise ValueError(f"Corporate action without a bar: {meta['symbol']} {kind}")
             frame[column] = frame.date.map(amounts)
         if frame.loc[frame.value.notna(), "adjusted_close"].isna().any():
@@ -138,6 +144,15 @@ class YahooAllocationETF(KeyedSeriesTask):
         end = min(day, pd.Timestamp(params["end_date"]).date()).strftime("%Y%m%d")
         if start > end:
             return pd.DataFrame()
+        if symbol in FIRST_TRADE:
+            if pd.Timestamp(end).date() < FIRST_TRADE[symbol]:
+                return pd.DataFrame()
+            # Fetch a complete, consistently adjusted series. A SMART refresh
+            # must also replace the prefix on ex-dates, even with a short window.
+            data, _ = await asyncio.to_thread(verified_series, symbol, pd.Timestamp(end).date())
+            if self.update_type == UpdateTypes.SMART:
+                return data
+            return data[data.date >= pd.Timestamp(start).date()].copy()
         # Dividends and splits can rebase the complete price history. Compare
         # a stored overlap and atomically replace this symbol's history on scale changes.
         async def read(first):

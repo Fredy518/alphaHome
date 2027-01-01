@@ -42,6 +42,7 @@ JOBS = {
     ),
     "AlphaHome-KenFrench-P0-Monthly": ("kenfrench_p0.py", "French 美国基线"),
     "AlphaHome-Overseas-Laptop": ("alphahome.overseas", "海外扩展本机"),
+    "AlphaHome-ETF-Close-Laptop": ("scripts.production.etf_close", "三只美元ETF收盘，交接至 world_close 后停用"),
     "AlphaHome-Governance-early": ("launch.py", "清晨基金补缺、停牌核对"),
     "AlphaHome-Governance-macro": (
         "launch.py",

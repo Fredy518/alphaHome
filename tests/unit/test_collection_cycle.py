@@ -44,7 +44,7 @@ def test_coverage(manifest):
     assert owners["wind_p0_observation"]["kind"] == "on_demand"
     assert (
         sum(len(j["series"]) for j in c.index(manifest).values() if "schedule" in j)
-        == 182
+        == 185
     )
     assert manifest["summary"]["planned_factory"] == 91
 
@@ -215,7 +215,7 @@ def test_partial_and_stale_paths(manifest):
     )
     del after["SPY"]
     after["IWM"] = (day - c.ONE, 100)
-    r = world.assess_result(j, day, {"status": "success", "rows": 41}, {}, after)
+    r = world.assess_result(j, day, {"status": "success", "rows": len(after)}, {}, after)
     assert (
         r["status"] == "failed"
         and r["missing"] == ["SPY"]

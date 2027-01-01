@@ -12,6 +12,18 @@ from alphahome.overseas.registry import CADENCE, GROUPS
 from scripts.validation.operating_inventory import JOBS, write
 
 
+def test_etf_bridge_is_a_subset_of_one_handover(manifest):
+    from alphahome.fetchers.tasks.macro.allocation_markets import ETF_SYMBOLS
+
+    jobs = [o for o in manifest["obligations"] if o["task"] == "yahoo_global_etf_returns"]
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job["origin"] == "AlphaHome-ETF-Close-Laptop" and job["source_enabled"]
+    assert job["origin_series"] == ["IDEV", "PBUS", "URTH"]
+    assert set(job["series"]) == set(ETF_SYMBOLS)
+    assert job["phase"] == "world_close"
+
+
 @pytest.fixture
 def manifest(tmp_path):
     folder = tmp_path / "inventory"

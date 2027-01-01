@@ -10,6 +10,7 @@ from .planning import configuration, validate
 
 FILE = Path(__file__).with_name("ownership.json")
 SERIES = FILE.with_name("world_series.json")
+ETF_BRIDGE = "AlphaHome-ETF-Close-Laptop"
 KINDS = {
     "auto",
     "periodic",
@@ -96,7 +97,7 @@ def assignments(cfg, reg, groups=None):
     return dict(sorted(rows.items()))
 
 
-def additions(owners, reg):
+def additions(owners, reg, *, active=()):
     series = read(SERIES)
     if set(series) != {
         reg[name]["target"]
@@ -110,6 +111,14 @@ def additions(owners, reg):
         if rule["kind"] != "auto":
             continue
         target = reg[name]["target"]
+        bridge = name == "yahoo_global_etf_returns" and ETF_BRIDGE in active
+        prior = {}
+        if bridge:
+            from ..fetchers.sources.yahoo.etf_quality import FIRST_TRADE
+
+            if not set(FIRST_TRADE).issubset(series[target]):
+                raise ValueError("missing_active_etfs")
+            prior = {"origin_series": sorted(FIRST_TRADE)}
         yield {
             "id": rule["owner"] + "/" + name,
             "task": name,
@@ -117,8 +126,9 @@ def additions(owners, reg):
             "trigger": f"every_{rule['days']}_days",
             "role": "fetch",
             "target": target,
-            "origin": "candidate",
-            "source_enabled": False,
+            "origin": ETF_BRIDGE if bridge else "candidate",
+            "source_enabled": bridge,
+            **prior,
             "lock_scope": target,
             "requires": reg[name]["requires"],
             "upstream_phases": [],
@@ -133,7 +143,8 @@ def check_owners(data):
     owners = assignments(cfg, reg)
     if data.get("ownership_hash") != fingerprint(owners):
         raise ValueError("ownership_drift")
-    expected = list(additions(owners, reg))
+    active = {j["task"] for j in data["jobs"] if j["enabled"]}
+    expected = list(additions(owners, reg, active=active))
     if [
         job for job in data["obligations"] if job["phase"].startswith("world_")
     ] != expected:
